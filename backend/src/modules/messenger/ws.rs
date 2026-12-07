@@ -208,22 +208,26 @@ async fn handle_client_message(
             chat_id,
             message_id,
         } => {
-            if let Err(e) = MessengerRepo::update_last_read(&state.db, chat_id, sender_id, message_id).await {
-                tracing::warn!("Failed to update last read: {e}");
-            }
-
-            let other_ids: Vec<Uuid> = chat_member_ids(state, chat_id)
-                .await
-                .into_iter()
-                .filter(|&id| id != sender_id)
-                .collect();
+            let last_read_at =
+                match MessengerRepo::update_last_read(&state.db, chat_id, sender_id, message_id)
+                    .await
+                {
+                    Ok(Some(last_read_at)) => last_read_at,
+                    Ok(None) => return,
+                    Err(e) => {
+                        tracing::warn!("Failed to update last read: {e}");
+                        return;
+                    }
+                };
+            let member_ids = chat_member_ids(state, chat_id).await;
 
             hub.send_to_users(
-                &other_ids,
+                &member_ids,
                 WsServerMessage::MessagesRead {
                     chat_id,
                     user_id: sender_id,
                     last_read_message_id: message_id,
+                    last_read_at,
                 },
             )
             .await;

@@ -120,6 +120,8 @@ async fn build_chat_response(state: &AppState, chat: &ChatRow, user_id: Uuid) ->
             display_name: user.display_name,
             avatar_url: user.avatar_url,
             role: m.role.clone(),
+            last_read_message_id: m.last_read_message_id,
+            last_read_at: m.last_read_at,
         });
     }
 

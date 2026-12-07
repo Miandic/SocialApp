@@ -5,7 +5,7 @@ use argon2::{
 use chrono::{Duration, Utc};
 use jsonwebtoken::{encode, EncodingKey, Header};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgExecutor, PgPool};
 use uuid::Uuid;
 
 use crate::config::Config;
@@ -77,15 +77,12 @@ impl AuthService {
         req: RefreshRequest,
     ) -> AppResult<AuthResponse> {
         let token_hash = hash_token(&req.refresh_token);
-
-        let stored = AuthRepo::find_refresh_token(pool, &token_hash)
+        let mut transaction = pool.begin().await?;
+        let user_id = AuthRepo::consume_refresh_token(&mut transaction, &token_hash)
             .await?
             .ok_or_else(|| AppError::Unauthorized("Invalid or expired refresh token".into()))?;
 
-        // Rotate: delete old token
-        AuthRepo::delete_refresh_token(pool, &token_hash).await?;
-
-        let user = AuthRepo::find_by_id(pool, stored.user_id)
+        let user = AuthRepo::find_by_id(&mut *transaction, user_id)
             .await?
             .ok_or_else(|| AppError::Unauthorized("User not found".into()))?;
 
@@ -93,8 +90,14 @@ impl AuthService {
         let (access_token, new_refresh_token) =
             generate_token_pair(config, user.id, &user.username)?;
 
-        store_refresh_token(pool, user.id, &new_refresh_token, config.jwt_refresh_ttl_secs)
-            .await?;
+        store_refresh_token(
+            &mut *transaction,
+            user.id,
+            &new_refresh_token,
+            config.jwt_refresh_ttl_secs,
+        )
+        .await?;
+        transaction.commit().await?;
 
         Ok(AuthResponse {
             access_token,
@@ -105,6 +108,10 @@ impl AuthService {
 
     pub async fn logout(pool: &PgPool, user_id: Uuid) -> AppResult<()> {
         AuthRepo::delete_user_refresh_tokens(pool, user_id).await
+    }
+
+    pub async fn logout_session(pool: &PgPool, req: RefreshRequest) -> AppResult<()> {
+        AuthRepo::delete_refresh_token(pool, &hash_token(&req.refresh_token)).await
     }
 }
 
@@ -134,6 +141,7 @@ fn generate_token_pair(
     let now = Utc::now().timestamp() as u64;
 
     let access_claims = Claims {
+        jti: None,
         sub: user_id,
         username: username.to_string(),
         iat: now,
@@ -142,6 +150,7 @@ fn generate_token_pair(
     };
 
     let refresh_claims = Claims {
+        jti: Some(Uuid::new_v4()),
         sub: user_id,
         username: username.to_string(),
         iat: now,
@@ -166,13 +175,13 @@ fn hash_token(token: &str) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-async fn store_refresh_token(
-    pool: &PgPool,
+async fn store_refresh_token<'a>(
+    executor: impl PgExecutor<'a>,
     user_id: Uuid,
     refresh_token: &str,
     ttl_secs: u64,
 ) -> AppResult<()> {
     let token_hash = hash_token(refresh_token);
     let expires_at = Utc::now() + Duration::seconds(ttl_secs as i64);
-    AuthRepo::store_refresh_token(pool, user_id, &token_hash, expires_at).await
+    AuthRepo::store_refresh_token(executor, user_id, &token_hash, expires_at).await
 }

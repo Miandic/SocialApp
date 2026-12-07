@@ -1,3 +1,4 @@
+import twemoji from "twemoji";
 import { auth, posts, users, messenger, notifications, media } from "./api.js";
 
 // ─── Global state ───────────────────────────────────────────────────────────
@@ -5,7 +6,8 @@ import { auth, posts, users, messenger, notifications, media } from "./api.js";
 let currentUser = null;        // Cached /me response; null when logged out
 let ws = null;                 // Active WebSocket connection (or null)
 let currentChatId = null;      // ID of the currently open chat, null on other pages
-let lastReadByChat = {};        // { chatId: { userId: messageId } } — read receipts
+let lastReadByChat = {};
+let openingChat = null;
 let notifPollTimer = null;     // setInterval handle for notification badge polling
 let pendingAttachments = [];   // Queued attachments before send: [{kind, file, thumb, objectUrl}]
 
@@ -28,6 +30,9 @@ const routes = {
 
 function navigate(page, params = {}) {
   currentChatId = null;
+  openingChat = null;
+  clearPendingAttachments();
+  if (page === "login") lastReadByChat = {};
   window.__params = params;
   const main = document.getElementById("main");
   main.innerHTML = "";
@@ -101,7 +106,7 @@ function stopNotifPolling() {
 // ─── WebSocket management ───
 
 function connectWs() {
-  if (ws && ws.readyState === WebSocket.OPEN) return;
+  if (!auth.isLoggedIn() || (ws && ws.readyState <= WebSocket.OPEN)) return;
 
   ws = messenger.connectWs();
 
@@ -172,16 +177,23 @@ function handleWsMessage(msg) {
 
 function handleNewMessage(msg) {
   if (currentChatId === msg.chat_id) {
-    appendMessage(msg);
-    scrollMessagesDown();
-    updateReadReceipts();
-    // Auto-mark read if chat is open and message isn't mine
-    if (currentUser && msg.sender_id !== currentUser.id) {
-      sendWs({ type: "mark_read", chat_id: msg.chat_id, message_id: msg.id });
+    if (openingChat?.chatId === msg.chat_id) {
+      openingChat.received.set(msg.id, msg);
+    } else {
+      appendMessage(msg);
+      scrollMessagesDown();
+      updateReadReceipts();
+      if (currentUser && msg.sender_id !== currentUser.id) {
+        sendWs({ type: "mark_read", chat_id: msg.chat_id, message_id: msg.id });
+      }
     }
   }
 
   const chatItem = document.querySelector(`[data-chat-id="${msg.chat_id}"]`);
+  if (!chatItem && document.getElementById("chat-list")) {
+    loadChatList();
+    return;
+  }
   if (chatItem) {
     const preview = chatItem.querySelector(".chat-preview");
     if (preview) {
@@ -213,18 +225,32 @@ function handleTyping(msg) {
 }
 
 function handleMessageDeleted(msg) {
+  if (openingChat?.chatId === msg.chat_id) {
+    openingChat.deleted.add(msg.message_id);
+  }
   const el = document.querySelector(`[data-message-id="${msg.message_id}"]`);
   if (el) {
     el.classList.add("message-deleting");
     setTimeout(() => { el.remove(); updateReadReceipts(); }, 280);
   }
+  loadChatList();
+}
+
+function rememberRead(chatId, reader) {
+  if (!reader.last_read_at) return;
+  const readers = lastReadByChat[chatId] ?? (lastReadByChat[chatId] = {});
+  const time = Date.parse(reader.last_read_at);
+  if (!readers[reader.user_id] || time >= readers[reader.user_id].time) {
+    readers[reader.user_id] = { id: reader.last_read_message_id, time };
+  }
 }
 
 function handleMessagesRead(msg) {
-  const map = lastReadByChat[msg.chat_id] || (lastReadByChat[msg.chat_id] = {});
-  map[msg.user_id] = msg.last_read_message_id;
+  rememberRead(msg.chat_id, msg);
   if (currentChatId === msg.chat_id) {
     updateReadReceipts();
+  } else if (msg.user_id === currentUser?.id) {
+    loadChatList();
   }
 }
 
@@ -246,10 +272,11 @@ function updateReadReceipts() {
   const otherReaderIds = Object.keys(readers).filter((uid) => uid !== currentUser.id);
   let maxReadIndex = -1;
   for (const uid of otherReaderIds) {
-    const lastReadId = readers[uid];
-    if (!lastReadId) continue;
-    const idx = allMsgs.findIndex((el) => el.dataset.messageId === lastReadId);
-    if (idx === -1) { maxReadIndex = allMsgs.length - 1; break; }
+    const receipt = readers[uid];
+    let idx = allMsgs.findIndex((el) => el.dataset.messageId === receipt.id);
+    if (idx === -1) {
+      idx = allMsgs.findLastIndex((el) => Date.parse(el.dataset.createdAt) <= receipt.time);
+    }
     if (idx > maxReadIndex) maxReadIndex = idx;
   }
 
@@ -940,6 +967,8 @@ function getChatDisplayName(chat) {
 // Re-entrant safe: each call overwrites the previous DOM and event handlers via innerHTML.
 async function openChat(chatId) {
   currentChatId = chatId;
+  const pending = { chatId, received: new Map(), deleted: new Set() };
+  openingChat = pending;
 
   document.querySelectorAll(".chat-item").forEach((el) => {
     el.classList.toggle("chat-item-active", el.dataset.chatId === chatId);
@@ -957,10 +986,10 @@ async function openChat(chatId) {
     <div id="typing-indicator" class="typing-indicator"></div>
     <div id="pending-tray" class="pending-tray" style="display:none"></div>
     <form class="chat-input" id="chat-input-form">
-      <button class="attach-btn" type="button" id="attach-btn" title="Attach">📎</button>
-      <div id="chat-input" class="chat-input-field" contenteditable="true" data-placeholder="Type a message..."></div>
-      <button class="attach-btn emoji-btn" type="button" id="emoji-btn" title="Emoji"><img src="/emoji/apple/64/1f601.png" width="20" height="20" draggable="false" alt="😁"></button>
-      <button class="btn" type="submit">Send</button>
+      <button class="attach-btn" type="button" id="attach-btn" title="Attach" disabled>📎</button>
+      <div id="chat-input" class="chat-input-field" contenteditable="false" data-placeholder="Type a message..."></div>
+      <button class="attach-btn emoji-btn" type="button" id="emoji-btn" title="Emoji" disabled><img src="/emoji/apple/64/1f601.png" width="20" height="20" draggable="false" alt="😁"></button>
+      <button class="btn" type="submit" disabled>Send</button>
     </form>
     <div class="attach-menu" id="attach-menu" style="display:none">
       <button class="attach-item" id="attach-media-btn">📷 Photo / Video / GIF</button>
@@ -970,12 +999,16 @@ async function openChat(chatId) {
     <input type="file" id="raw-file-input" multiple style="display:none" />
   `;
 
+  const messagesEl = mainEl.querySelector("#chat-messages");
+  const isCurrent = () => openingChat === pending && messagesEl.isConnected;
   try {
     const chats = await messenger.listChats();
+    if (!isCurrent()) return;
     syncBadges(chats);
     const chat = chats.find((c) => c.id === chatId);
 
     if (chat) {
+      chat.members.forEach((member) => rememberRead(chatId, member));
       const name = getChatDisplayName(chat);
       const memberCount = chat.is_group ? ` (${chat.members.length} members)` : "";
       const other = !chat.is_group
@@ -996,30 +1029,39 @@ async function openChat(chatId) {
     }
 
     const messages = await messenger.getMessages(chatId);
-    const messagesEl = document.getElementById("chat-messages");
+    if (!isCurrent()) return;
+    const history = new Map(messages.slice().reverse().map((entry) => [entry.id, entry]));
+    for (const [id, entry] of pending.received) history.set(id, entry);
+    for (const id of pending.deleted) history.delete(id);
+    const ordered = [...history.values()].sort((first, second) =>
+      Date.parse(first.created_at) - Date.parse(second.created_at)
+    );
 
-    if (messages.length === 0) {
+    if (ordered.length === 0) {
       messagesEl.innerHTML = `
         <div style="padding:20px;text-align:center;color:var(--text-muted)">
           No messages yet. Say hello!
         </div>
       `;
     } else {
-      const ordered = messages.slice().reverse();
       messagesEl.innerHTML = ordered.map((m, i) => renderMessage(m, i > 0 ? ordered[i - 1] : null)).join("");
       scrollMessagesDown();
 
-      // Mark the last message as read (if it's not mine)
+      // Reaching the end of the history also reads the messages preceding our own reply.
       const last = ordered[ordered.length - 1];
-      if (last && currentUser && last.sender_id !== currentUser.id) {
+      if (currentUser) {
         sendWs({ type: "mark_read", chat_id: chatId, message_id: last.id });
       }
       updateReadReceipts();
     }
   } catch (err) {
-    document.getElementById("chat-messages").innerHTML = `
-      <div class="error-msg" style="padding:20px">${err.message || "Failed to load messages"}</div>
-    `;
+    if (isCurrent()) {
+      messagesEl.innerHTML = '<div class="error-msg" style="padding:20px"></div>';
+      messagesEl.firstElementChild.textContent = err.message || "Failed to load messages";
+    }
+    return;
+  } finally {
+    if (openingChat === pending) openingChat = null;
   }
 
   // Media lightbox + sender profile navigation
@@ -1157,6 +1199,8 @@ async function openChat(chatId) {
       typingTimeout = null;
     }, 2000);
   };
+  inputEl.contentEditable = "true";
+  mainEl.querySelectorAll("#chat-input-form button").forEach((button) => { button.disabled = false; });
 }
 
 function renderMessage(msg, prevMsg = null) {
@@ -1188,7 +1232,7 @@ function renderMessage(msg, prevMsg = null) {
 
 function appendMessage(msg) {
   const messagesEl = document.getElementById("chat-messages");
-  if (!messagesEl) return;
+  if (!messagesEl || messagesEl.querySelector(`[data-message-id="${CSS.escape(msg.id)}"]`)) return;
 
   const placeholder = messagesEl.querySelector("[style*='text-align:center']");
   if (placeholder) placeholder.remove();
@@ -2329,7 +2373,7 @@ async function uploadAndSendAttachment(att, chatId) {
     if (att.kind === "media" && att.file.type.startsWith("image/")) {
       uploadFile = await compressImage(att.file);
     }
-    const results = await media.upload([uploadFile]);
+    const results = await media.upload([uploadFile], { download: att.kind === "file" });
     if (!results?.[0]) throw new Error("Upload failed");
     const { url } = results[0];
 

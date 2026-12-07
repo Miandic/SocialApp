@@ -69,6 +69,7 @@ pub enum WsServerMessage {
         chat_id: Uuid,
         user_id: Uuid,
         last_read_message_id: Uuid,
+        last_read_at: DateTime<Utc>,
     },
     /// Key bundle response
     KeyBundle {
@@ -117,6 +118,8 @@ pub struct ChatMember {
     pub display_name: Option<String>,
     pub avatar_url: Option<String>,
     pub role: String,
+    pub last_read_message_id: Option<Uuid>,
+    pub last_read_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Serialize, Clone)]

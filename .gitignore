@@ -6,6 +6,8 @@ backend/target/
 frontend/node_modules/
 frontend/dist/
 frontend/public/emoji/
+frontend/test-results/
+frontend/playwright-report/
 
 # Environment
 .env

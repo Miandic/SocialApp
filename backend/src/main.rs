@@ -7,6 +7,8 @@ mod state;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
+use axum::http::StatusCode;
+use axum::routing::get;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
@@ -57,6 +59,7 @@ async fn main() {
 
     // Build router
     let app = Router::new()
+        .route("/api/health", get(|| async { StatusCode::NO_CONTENT }))
         .nest("/api/auth", modules::auth::router())
         .nest("/api/users", modules::users::router())
         .nest("/api/posts", modules::posts::router())

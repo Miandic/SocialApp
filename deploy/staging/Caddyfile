@@ -1,0 +1,33 @@
+{
+	admin off
+}
+
+(diffract) {
+	encode zstd gzip
+	header X-Content-Type-Options nosniff
+
+	handle /api/* {
+		reverse_proxy backend:3000
+	}
+
+	@public_media {
+		method GET HEAD
+		path /diffract-media/uploads/*
+	}
+	handle @public_media {
+		header Content-Security-Policy "sandbox; default-src 'none'"
+		reverse_proxy object-store:9000
+	}
+
+	handle {
+		root * /srv/diffract
+		header Cache-Control no-cache
+		file_server
+	}
+}
+
+http://:8080 {
+	import diffract
+}
+
+import /etc/caddy/public/*.caddy

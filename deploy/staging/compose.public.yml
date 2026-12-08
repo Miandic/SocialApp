@@ -1,0 +1,7 @@
+services:
+  proxy:
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./public.Caddyfile:/etc/caddy/public/sites.caddy:ro

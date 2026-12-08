@@ -5,6 +5,7 @@ pub struct Config {
     pub database_url: String,
     pub redis_url: String,
     pub s3_endpoint: String,
+    pub media_public_base_url: String,
     pub s3_bucket: String,
     pub s3_access_key: String,
     pub s3_secret_key: String,
@@ -18,10 +19,13 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> Self {
+        let s3_endpoint = env("S3_ENDPOINT");
         Self {
             database_url: env("DATABASE_URL"),
             redis_url: env("REDIS_URL"),
-            s3_endpoint: env("S3_ENDPOINT"),
+            media_public_base_url: env::var("MEDIA_PUBLIC_BASE_URL")
+                .unwrap_or_else(|_| s3_endpoint.clone()),
+            s3_endpoint,
             s3_bucket: env("S3_BUCKET"),
             s3_access_key: env("S3_ACCESS_KEY"),
             s3_secret_key: env("S3_SECRET_KEY"),

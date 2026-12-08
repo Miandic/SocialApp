@@ -45,7 +45,7 @@ pub async fn upload(
 
         let (url, key) = MediaService::upload(
             &state.s3_client,
-            &state.config.s3_endpoint,
+            &state.config.media_public_base_url,
             &state.config.s3_bucket,
             &content_type,
             download_name.as_deref(),

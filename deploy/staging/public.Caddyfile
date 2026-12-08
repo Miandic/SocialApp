@@ -1,0 +1,13 @@
+diffract.ru {
+	import diffract
+}
+
+138.124.4.251 {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			profile shortlived
+		}
+	}
+	import diffract
+}

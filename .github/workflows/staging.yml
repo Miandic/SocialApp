@@ -1,0 +1,141 @@
+name: Tests and staging
+
+on:
+  pull_request:
+  push:
+    branches: [staging]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      STAGING_RELEASE: ${{ github.sha }}
+      POSTGRES_PASSWORD: ci-database-password
+      REDIS_PASSWORD: ci-redis-password
+      S3_SECRET_KEY: ci-object-store-password
+      JWT_SECRET: ci-only-signing-key-for-local-tests
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            backend/target
+            secure-client/target
+          key: ${{ runner.os }}-staging-rust-${{ hashFiles('backend/Cargo.lock', 'secure-client/Cargo.lock') }}
+
+      - name: Install Linux test dependencies
+        run: |
+          rustup show active-toolchain
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+
+      - name: Build backend and run unit tests
+        run: |
+          cargo test --locked --release --manifest-path backend/Cargo.toml
+          cargo build --locked --release --manifest-path backend/Cargo.toml
+
+      - name: Build frontend and install Chromium
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run copy-emoji
+          npm run build
+          npx playwright install --with-deps chromium
+
+      - name: Build images and start isolated test stack
+        run: |
+          mkdir release
+          cp backend/target/release/diffract release/
+          cp deploy/staging/Caddyfile release/
+          cp -a frontend/dist release/frontend
+          printf '%s\n' "$STAGING_RELEASE" > release/frontend/revision.txt
+          docker build -f deploy/staging/Dockerfile.backend -t "diffract-staging-backend:$STAGING_RELEASE" release
+          docker build -f deploy/staging/Dockerfile.proxy -t "diffract-staging-proxy:$STAGING_RELEASE" release
+          docker compose -f deploy/staging/compose.yml up -d --wait --wait-timeout 120
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8080/api/health
+          test "$(curl -fsS http://127.0.0.1:8080/revision.txt)" = "$STAGING_RELEASE"
+
+      - name: Run browser tests
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: http://127.0.0.1:8080
+        run: npm run test:e2e
+
+      - name: Run secure client and relay tests
+        env:
+          DIFFRACT_MLS_TEST_URL: http://127.0.0.1:8080
+        run: |
+          cargo test --locked --no-default-features --manifest-path secure-client/Cargo.toml
+          cargo test --locked --no-default-features --manifest-path secure-client/Cargo.toml --test relay_journeys -- --ignored
+
+      - name: Print test stack logs on failure
+        if: failure()
+        run: docker compose -f deploy/staging/compose.yml logs --tail=80
+
+      - name: Save tested images
+        if: github.event_name == 'push'
+        run: |
+          docker image save "diffract-staging-backend:$STAGING_RELEASE" "diffract-staging-proxy:$STAGING_RELEASE" |
+            gzip -1 > staging-images.tar.gz
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push'
+        with:
+          name: staging-images
+          path: staging-images.tar.gz
+          compression-level: 0
+          retention-days: 3
+
+  deploy:
+    if: github.ref == 'refs/heads/staging' && github.event_name == 'push'
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: staging
+      url: https://diffract.ru
+    concurrency:
+      group: diffract-staging-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: staging-images
+      - name: Deploy current staging commit
+        env:
+          STAGING_SSH_TARGET: ${{ vars.STAGING_SSH_TARGET }}
+          STAGING_SSH_KNOWN_HOSTS: ${{ vars.STAGING_SSH_KNOWN_HOSTS }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_HEALTH_ORIGIN: ${{ vars.STAGING_HEALTH_ORIGIN }}
+        run: |
+          current_revision=$(git ls-remote "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" refs/heads/staging | cut -f1)
+          if [[ $current_revision != "$GITHUB_SHA" ]]; then
+            echo "Staging has a newer commit. Skipping $GITHUB_SHA."
+            exit 0
+          fi
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          umask 077
+          printf '%s\n' "$STAGING_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$STAGING_SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          ssh -T -i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts" \
+            -o ConnectTimeout=10 -o ServerAliveInterval=20 -o ServerAliveCountMax=6 \
+            "$STAGING_SSH_TARGET" "deploy $GITHUB_SHA" < staging-images.tar.gz
+          curl -fsS --retry 8 --retry-all-errors --retry-delay 4 --max-time 10 "${STAGING_HEALTH_ORIGIN}/api/health"
+          test "$(curl -fsS --max-time 10 "${STAGING_HEALTH_ORIGIN}/revision.txt")" = "$GITHUB_SHA"

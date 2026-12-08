@@ -2,6 +2,10 @@ diffract.ru {
 	import diffract
 }
 
+www.diffract.ru {
+	redir https://diffract.ru{uri} 308
+}
+
 138.124.4.251 {
 	tls {
 		issuer acme {

@@ -21,7 +21,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:?required}
       JWT_ACCESS_TTL_SECS: "900"
       JWT_REFRESH_TTL_SECS: "2592000"
-      PLAIN_WEB_CHAT: "true"
+      PLAIN_WEB_CHAT: "${PLAIN_WEB_CHAT:-false}"
       RUST_LOG: diffract=info,tower_http=off
     depends_on:
       postgres:

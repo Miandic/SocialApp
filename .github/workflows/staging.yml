@@ -3,7 +3,7 @@ name: Tests and staging
 on:
   pull_request:
   push:
-    branches: [staging]
+    branches: [main]
 
 permissions:
   contents: read
@@ -18,6 +18,7 @@ jobs:
       REDIS_PASSWORD: ci-redis-password
       S3_SECRET_KEY: ci-object-store-password
       JWT_SECRET: ci-only-signing-key-for-local-tests
+      PLAIN_WEB_CHAT: "true"
       CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_TERM_COLOR: always
@@ -86,6 +87,21 @@ jobs:
           cargo test --locked --no-default-features --manifest-path secure-client/Cargo.toml
           cargo test --locked --no-default-features --manifest-path secure-client/Cargo.toml --test relay_journeys -- --ignored
 
+      - name: Start backend with encrypted web chat
+        env:
+          PLAIN_WEB_CHAT: "false"
+        run: |
+          docker compose -f deploy/staging/compose.yml up -d --wait --wait-timeout 120
+          test "$(curl -fsS http://127.0.0.1:8080/api/messenger/mode)" = false
+
+      - name: Run encrypted web chat test
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: http://127.0.0.1:8080
+          E2E_BROWSER_CHANNEL: chrome
+          E2E_ENCRYPTED_WEB_CHAT: "true"
+        run: npm run test:e2e -- encrypted-chat.spec.js
+
       - name: Print test stack logs on failure
         if: failure()
         run: docker compose -f deploy/staging/compose.yml logs --tail=80
@@ -104,7 +120,7 @@ jobs:
           retention-days: 3
 
   deploy:
-    if: github.ref == 'refs/heads/staging' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -113,21 +129,25 @@ jobs:
       url: https://diffract.ru
     concurrency:
       group: diffract-staging-deploy
-      cancel-in-progress: false
+      queue: max
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           name: staging-images
-      - name: Deploy current staging commit
+      - name: Deploy tested main commit
         env:
           STAGING_SSH_TARGET: ${{ vars.STAGING_SSH_TARGET }}
           STAGING_SSH_KNOWN_HOSTS: ${{ vars.STAGING_SSH_KNOWN_HOSTS }}
           STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
           STAGING_HEALTH_ORIGIN: ${{ vars.STAGING_HEALTH_ORIGIN }}
         run: |
-          current_revision=$(git ls-remote "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" refs/heads/staging | cut -f1)
-          if [[ $current_revision != "$GITHUB_SHA" ]]; then
-            echo "Staging has a newer commit. Skipping $GITHUB_SHA."
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" HEAD; then
+            echo "$GITHUB_SHA is no longer on main. Skipping."
             exit 0
           fi
           ssh_dir=$(mktemp -d)
@@ -135,9 +155,23 @@ jobs:
           umask 077
           printf '%s\n' "$STAGING_SSH_KEY" > "$ssh_dir/key"
           printf '%s\n' "$STAGING_SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
-          ssh -T -i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+          connect=(ssh -T -i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts" \
             -o ConnectTimeout=10 -o ServerAliveInterval=20 -o ServerAliveCountMax=6 \
-            "$STAGING_SSH_TARGET" "deploy $GITHUB_SHA" < staging-images.tar.gz
+            "$STAGING_SSH_TARGET")
+
+          deployed=$("${connect[@]}" revision)
+          if [[ $deployed =~ ^[0-9a-f]{40}$ ]]; then
+            if git merge-base --is-ancestor "$GITHUB_SHA" "$deployed"; then
+              echo "Staging already has $deployed. Skipping $GITHUB_SHA."
+              exit 0
+            fi
+            git merge-base --is-ancestor "$deployed" "$GITHUB_SHA"
+          elif [[ $deployed != none ]]; then
+            echo "Invalid revision returned by staging." >&2
+            exit 1
+          fi
+
+          "${connect[@]}" "deploy $GITHUB_SHA $deployed" < staging-images.tar.gz
           curl -fsS --retry 8 --retry-all-errors --retry-delay 4 --max-time 10 "${STAGING_HEALTH_ORIGIN}/api/health"
           test "$(curl -fsS --max-time 10 "${STAGING_HEALTH_ORIGIN}/revision.txt")" = "$GITHUB_SHA"

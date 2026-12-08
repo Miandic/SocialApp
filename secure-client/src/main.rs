@@ -7,13 +7,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use diffract_secure_client::{SecureClient, View};
+use diffract_secure_client::{PairingView, SecureClient, View};
 use eframe::egui;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 enum Action {
-    Login(String, String, Zeroizing<String>),
+    Login(String, String, Zeroizing<String>, bool),
     Logout,
     Verify(String, String),
     Create(Vec<Uuid>),
@@ -21,6 +21,10 @@ enum Action {
     Send(Uuid, String),
     Attach(Uuid, PathBuf),
     Save(Uuid, Uuid, PathBuf),
+    BeginPairing,
+    EnterPairingCode(Zeroizing<String>, String),
+    ConfirmPairing([u8; 32]),
+    CancelPairing,
     Sync,
 }
 
@@ -46,6 +50,9 @@ struct App {
     server: String,
     username: String,
     password: String,
+    as_additional: bool,
+    pairing_code: Zeroizing<String>,
+    device_name: String,
     contact: String,
     code: String,
     busy: bool,
@@ -80,6 +87,9 @@ fn main() -> eframe::Result<()> {
                     .unwrap_or_else(|_| "http://127.0.0.1:3000".into()),
                 username: String::new(),
                 password: String::new(),
+                as_additional: false,
+                pairing_code: Zeroizing::new(String::new()),
+                device_name: String::new(),
                 contact: String::new(),
                 code: String::new(),
                 busy: false,
@@ -94,8 +104,13 @@ fn worker(inbox: Receiver<Action>, outbox: Sender<Reply>, context: egui::Context
     let mut client = None;
     for action in inbox {
         let outcome = match action {
-            Action::Login(server, username, password) => {
-                SecureClient::connect(&server, &username, &password).map(|connected| {
+            Action::Login(server, username, password, additional) => {
+                let connected = if additional {
+                    SecureClient::connect_additional(&server, &username, &password)
+                } else {
+                    SecureClient::connect(&server, &username, &password)
+                };
+                connected.map(|connected| {
                     client = Some(connected);
                     Effect::default()
                 })
@@ -148,6 +163,10 @@ fn handle(client: Option<&mut SecureClient>, action: Action) -> anyhow::Result<E
             client.save_file(room, message, &path)?;
             effect.notice = Some("Verified attachment saved".into());
         }
+        Action::BeginPairing => client.begin_pairing()?,
+        Action::EnterPairingCode(code, name) => client.submit_pairing_code(&code, &name)?,
+        Action::ConfirmPairing(challenge) => client.confirm_pairing(challenge)?,
+        Action::CancelPairing => client.cancel_pairing()?,
         Action::Sync => {
             let errors = client.sync()?;
             if !errors.is_empty() {
@@ -178,6 +197,8 @@ impl eframe::App for App {
                 self.active = None;
                 self.selected_contacts.clear();
                 self.drafts.clear();
+                self.pairing_code = Zeroizing::new(String::new());
+                self.device_name.clear();
             }
         }
         ui.ctx().request_repaint_after(Duration::from_secs(2));
@@ -185,10 +206,15 @@ impl eframe::App for App {
             self.last_sync = Instant::now();
             self.submit(Action::Sync);
         }
-        let action = if self.view.is_some() {
-            self.chat(ui)
-        } else {
-            self.login(ui)
+        let action = match self.view.as_ref() {
+            Some(view)
+                if matches!(view.pairing, PairingView::Managing { .. })
+                    || !view.conversations.is_empty() =>
+            {
+                self.chat(ui)
+            }
+            Some(_) => self.additional_device(ui),
+            None => self.login(ui),
         };
         if let Some(action) = action {
             self.submit(action);
@@ -231,6 +257,7 @@ impl App {
                     ui.end_row();
                 });
             ui.add_space(10.0);
+            ui.checkbox(&mut self.as_additional, "Sign in as an additional device");
             sign_in = ui
                 .add_enabled(
                     !self.username.is_empty() && !self.password.is_empty(),
@@ -244,12 +271,81 @@ impl App {
                 self.server.clone(),
                 self.username.clone(),
                 Zeroizing::new(std::mem::take(&mut self.password)),
+                self.as_additional,
             )
         })
     }
 
+    fn additional_device(&mut self, ui: &mut egui::Ui) -> Option<Action> {
+        let view = self.view.as_ref()?;
+        let PairingView::Additional {
+            fingerprint,
+            awaiting_approval,
+            linked,
+        } = &view.pairing
+        else {
+            return None;
+        };
+        let mut action = None;
+        ui.horizontal(|ui| {
+            ui.heading("Additional device");
+            ui.label(&view.username);
+            if ui
+                .add_enabled(!self.busy, egui::Button::new("Sign out"))
+                .clicked()
+            {
+                action = Some(Action::Logout);
+            }
+        });
+        ui.add_space(12.0);
+        ui.label("This device’s fingerprint");
+        ui.monospace(fingerprint);
+        if let Some(name) = linked {
+            ui.label(format!("Linked as {name}"));
+            ui.label("Keep the managing device online to sync your conversations here.");
+        } else if *awaiting_approval {
+            ui.label(
+                "Compare this fingerprint on the managing device and approve the request there.",
+            );
+            if ui
+                .add_enabled(!self.busy, egui::Button::new("Cancel request"))
+                .clicked()
+            {
+                action = Some(Action::CancelPairing);
+            }
+        } else {
+            ui.label("Open Devices on your managing device and transfer its pairing code here.");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.device_name)
+                    .hint_text("Device name")
+                    .char_limit(64),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut *self.pairing_code)
+                    .hint_text("Pairing code")
+                    .password(true)
+                    .char_limit(2100),
+            );
+            if ui
+                .add_enabled(
+                    !self.busy && !self.device_name.is_empty() && !self.pairing_code.is_empty(),
+                    egui::Button::new("Request approval"),
+                )
+                .clicked()
+            {
+                action = Some(Action::EnterPairingCode(
+                    std::mem::take(&mut self.pairing_code),
+                    self.device_name.clone(),
+                ));
+            }
+        }
+        self.status(ui);
+        action
+    }
+
     fn chat(&mut self, ui: &mut egui::Ui) -> Option<Action> {
         let view = self.view.as_ref()?;
+        let managing = matches!(view.pairing, PairingView::Managing { .. });
         let mut action = None;
         egui::Panel::top("secure-header").show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -274,6 +370,15 @@ impl App {
             .default_size(300.0)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
+                    if managing {
+                        egui::CollapsingHeader::new("Devices").show(ui, |ui| {
+                            if let Some(pair_action) = manage_devices(ui, &view.pairing, self.busy)
+                            {
+                                action = Some(pair_action);
+                            }
+                        });
+                        ui.separator();
+                    }
                     ui.heading("Verify a contact");
                     ui.label("Compare codes over a trusted channel before sending.");
                     if ui.button("Copy my safety code").clicked() {
@@ -297,51 +402,53 @@ impl App {
                             self.code.trim().into(),
                         ));
                     }
-                    ui.separator();
-                    ui.heading("Start a conversation");
-                    for (id, name) in &view.contacts {
-                        let mut selected = self.selected_contacts.contains(id);
-                        if ui.checkbox(&mut selected, name).changed() {
-                            if selected {
-                                self.selected_contacts.insert(*id);
-                            } else {
-                                self.selected_contacts.remove(id);
+                    if managing {
+                        ui.separator();
+                        ui.heading("Start a conversation");
+                        for (id, name) in &view.contacts {
+                            let mut selected = self.selected_contacts.contains(id);
+                            if ui.checkbox(&mut selected, name).changed() {
+                                if selected {
+                                    self.selected_contacts.insert(*id);
+                                } else {
+                                    self.selected_contacts.remove(id);
+                                }
                             }
                         }
-                    }
-                    if ui
-                        .add_enabled(
-                            !self.busy && !self.selected_contacts.is_empty(),
-                            egui::Button::new("Start secure chat"),
-                        )
-                        .clicked()
-                    {
-                        action = Some(Action::Create(
-                            self.selected_contacts.iter().copied().collect(),
-                        ));
-                    }
-                    if view.pending_conversations > 0 {
-                        ui.label(format!(
-                            "{} waiting for delivery",
-                            view.pending_conversations
-                        ));
-                    }
-                    if !view.invitations.is_empty() {
-                        ui.separator();
-                        ui.heading("Invitations");
-                        for invite in &view.invitations {
-                            ui.label(&invite.name);
-                            if ui
-                                .add_enabled(
-                                    !self.busy && invite.verified,
-                                    egui::Button::new("Accept"),
-                                )
-                                .clicked()
-                            {
-                                action = Some(Action::Accept(invite.id));
-                            }
-                            if !invite.verified {
-                                ui.label("Verify every participant to open this conversation.");
+                        if ui
+                            .add_enabled(
+                                !self.busy && !self.selected_contacts.is_empty(),
+                                egui::Button::new("Start secure chat"),
+                            )
+                            .clicked()
+                        {
+                            action = Some(Action::Create(
+                                self.selected_contacts.iter().copied().collect(),
+                            ));
+                        }
+                        if view.pending_conversations > 0 {
+                            ui.label(format!(
+                                "{} waiting for delivery",
+                                view.pending_conversations
+                            ));
+                        }
+                        if !view.invitations.is_empty() {
+                            ui.separator();
+                            ui.heading("Invitations");
+                            for invite in &view.invitations {
+                                ui.label(&invite.name);
+                                if ui
+                                    .add_enabled(
+                                        !self.busy && invite.verified,
+                                        egui::Button::new("Accept"),
+                                    )
+                                    .clicked()
+                                {
+                                    action = Some(Action::Accept(invite.id));
+                                }
+                                if !invite.verified {
+                                    ui.label("Verify every participant to open this conversation.");
+                                }
                             }
                         }
                     }
@@ -393,6 +500,9 @@ impl App {
                 }
             });
             ui.heading(&room.name);
+            if !managing {
+                ui.weak("This device shows messages sent after it joined.");
+            }
             if room.blocked {
                 ui.label("Delivery paused after an inconsistent MLS journal.");
             }
@@ -445,4 +555,84 @@ impl App {
             ui.label(notice);
         }
     }
+}
+
+fn manage_devices(ui: &mut egui::Ui, state: &PairingView, busy: bool) -> Option<Action> {
+    let PairingView::Managing {
+        code,
+        request,
+        linked,
+        delivering_approval,
+    } = state
+    else {
+        return None;
+    };
+    if let Some(name) = linked {
+        ui.label(format!("Authorized device: {name}"));
+    }
+    if *delivering_approval {
+        ui.label("Waiting for the server to deliver the signed approval.");
+    } else if let Some(request) = request {
+        ui.label(&request.name);
+        ui.monospace(&request.fingerprint);
+        ui.label("Compare this fingerprint on your other device before approving.");
+        if ui
+            .add_enabled(!busy, egui::Button::new("Approve device"))
+            .clicked()
+        {
+            return Some(Action::ConfirmPairing(request.challenge));
+        }
+    } else if let Some(code) = code {
+        ui.label("Transfer this code directly to your other device. It expires in 10 minutes.");
+        show_pairing_qr(ui, code);
+        if ui.button("Copy pairing code").clicked() {
+            ui.ctx().copy_text(code.to_string());
+        }
+    } else {
+        let label = if linked.is_some() {
+            "Retry linking this device"
+        } else {
+            "Link a device"
+        };
+        if ui.add_enabled(!busy, egui::Button::new(label)).clicked() {
+            return Some(Action::BeginPairing);
+        }
+    }
+    if code.is_some()
+        && ui
+            .add_enabled(!busy, egui::Button::new("Cancel pairing"))
+            .clicked()
+    {
+        return Some(Action::CancelPairing);
+    }
+    None
+}
+
+fn show_pairing_qr(ui: &mut egui::Ui, text: &str) {
+    let Ok(code) = qrcode::QrCode::new(text) else {
+        return;
+    };
+    let width = code.width();
+    let total = (width + 8) as f32;
+    let scale = (ui.available_width().min(224.0) / total).floor().max(1.0);
+    let (response, painter) =
+        ui.allocate_painter(egui::Vec2::splat(total * scale), egui::Sense::hover());
+    painter.rect_filled(response.rect, 0.0, egui::Color32::WHITE);
+    let black_cells = code
+        .into_colors()
+        .into_iter()
+        .enumerate()
+        .filter(|(_, color)| *color == qrcode::Color::Dark)
+        .map(|(index, _)| {
+            let offset = egui::vec2(
+                ((index % width) + 4) as f32 * scale,
+                ((index / width) + 4) as f32 * scale,
+            );
+            egui::Shape::rect_filled(
+                egui::Rect::from_min_size(response.rect.min + offset, egui::Vec2::splat(scale)),
+                0.0,
+                egui::Color32::BLACK,
+            )
+        });
+    painter.extend(black_cells);
 }

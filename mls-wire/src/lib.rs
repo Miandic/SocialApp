@@ -2,6 +2,8 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{de::Error, Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 
+pub mod roster;
+
 pub const EPOCH: i64 = 1;
 pub const MAX_MEMBERS: usize = 8;
 pub const MAX_ROSTER_BYTES: usize = 2048;
@@ -13,6 +15,9 @@ pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_FILE_CIPHERTEXT_BYTES: usize = MAX_FILE_BYTES + 4096;
 pub const PACKAGE_BATCH: usize = 8;
 pub const EVENT_PAGE: usize = 100;
+pub const WELCOME_PAGE: usize = 16;
+pub const MAX_PAIRING_PACKET: usize = 4096;
+pub const PAIRING_TTL_SECONDS: u64 = 600;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Binary(pub Vec<u8>);
@@ -85,6 +90,10 @@ pub struct Frame {
     pub id: Uuid,
     pub epoch: i64,
     pub ciphertext: Binary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addition: Option<Addition>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,4 +102,39 @@ pub struct Event {
     pub sequence: i64,
     pub sender: Uuid,
     pub frame: Frame,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairingMailbox {
+    pub request: Option<Binary>,
+    pub approval: Option<Binary>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicDevice {
+    pub device: Uuid,
+    pub key: [u8; 32],
+    pub proof: Binary,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Addition {
+    pub target: Uuid,
+    pub after: i64,
+    pub reservation: Uuid,
+    pub package: Binary,
+    pub directories: Vec<Directory>,
+    pub additional_devices: Vec<(Uuid, PublicDevice)>,
+    pub welcome: Binary,
+    pub admission: Binary,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceWelcome {
+    pub group: Group,
+    pub event: Event,
 }

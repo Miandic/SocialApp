@@ -1,12 +1,12 @@
 use std::{collections::BTreeMap, fmt::Debug};
 
 use anyhow::{anyhow, ensure, Context, Result};
-use coset::{iana, CborSerializable, CoseSign1, CoseSign1Builder, HeaderBuilder};
+pub(crate) use diffract_mls_wire::roster::{encode as cbor, parse, sign, verify};
 use diffract_mls_wire::{
     Binary, CreateGroup, Directory, Frame, Group, Recipient, EPOCH, MAX_KEY_PACKAGE_BYTES,
-    MAX_MEMBERS, MAX_ROSTER_BYTES, MAX_WELCOME_BYTES,
+    MAX_MEMBERS, MAX_WELCOME_BYTES,
 };
-use ed25519_dalek::{Signature, VerifyingKey};
+use ed25519_dalek::{Signer, SigningKey};
 use openmls::prelude::tls_codec::{Deserialize as TlsDeserialize, Serialize as TlsSerialize};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
@@ -18,9 +18,11 @@ use uuid::Uuid;
 use zeroize::Zeroize;
 
 pub const SUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
-const ROSTER_CONTEXT: &[u8] = b"Diffract/MLS/v1/roster";
+const ROSTER_CONTEXT: &[u8] = diffract_mls_wire::roster::GENESIS_CONTEXT;
 const INVITE_CONTEXT: &[u8] = b"Diffract/MLS/v1/admission";
 const KEY_SCHEME: SignatureScheme = SignatureScheme::ED25519;
+
+pub(crate) mod devices;
 
 // Tuples deliberately fix the order and types of the signed CBOR fields.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,11 +36,20 @@ impl Roster {
         self.2
     }
     pub fn hex_code(&self) -> String {
+        hex::encode(self.fingerprint())
+    }
+    pub(crate) fn fingerprint(&self) -> [u8; 32] {
         let mut code = Sha256::new();
         code.update(b"Diffract/MLS/v1/safety-code");
         code.update(self.1.as_bytes());
         code.update(self.3);
-        hex::encode(code.finalize())
+        code.finalize().into()
+    }
+    pub(crate) fn anchor(&self) -> [u8; 32] {
+        self.3
+    }
+    pub(crate) fn device_key(&self) -> [u8; 32] {
+        self.4
     }
     fn identity(&self) -> Vec<u8> {
         [
@@ -64,7 +75,7 @@ impl Roster {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Identity {
     pub directory: Directory,
-    root_seed: [u8; 32],
+    root_seed: Option<[u8; 32]>,
     device_seed: [u8; 32],
 }
 
@@ -89,85 +100,68 @@ pub fn mls<T, E: Debug>(result: Result<T, E>, action: &str) -> Result<T> {
     result.map_err(|error| anyhow!("{action}: {error:?}"))
 }
 
-fn cbor<T: Serialize>(value: &T) -> Result<Vec<u8>> {
-    let mut bytes = vec![];
-    ciborium::into_writer(value, &mut bytes)?;
-    Ok(bytes)
-}
-
-fn canonical<T: Serialize + DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+pub(crate) fn canonical<T: Serialize + DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     let value = ciborium::from_reader(bytes)?;
     ensure!(
-        cbor(&value)? == bytes,
+        zeroize::Zeroizing::new(cbor(&value)?).as_slice() == bytes,
         "Noncanonical MLS authentication data"
     );
     Ok(value)
 }
 
-fn sign<T: Serialize>(
-    statement: &T,
-    context: &[u8],
-    signing: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
-) -> Result<Binary> {
-    let header = HeaderBuilder::new()
-        .algorithm(iana::Algorithm::Ed25519)
-        .build();
-    let message = CoseSign1Builder::new()
-        .protected(header)
-        .payload(cbor(statement)?)
-        .try_create_signature(context, signing)?
-        .build();
-    Ok(Binary(mls(message.to_vec(), "Encode COSE signature")?))
-}
-
-fn parse(bytes: &Binary) -> Result<CoseSign1> {
-    let message = mls(CoseSign1::from_slice(&bytes.0), "Read COSE signature")?;
-    ensure!(
-        message.protected.header
-            == HeaderBuilder::new()
-                .algorithm(iana::Algorithm::Ed25519)
-                .build()
-            && message.unprotected.is_empty(),
-        "Unexpected COSE headers"
-    );
-    Ok(message)
-}
-
-fn verify(message: &CoseSign1, context: &[u8], key: &[u8; 32]) -> Result<()> {
-    let key = VerifyingKey::from_bytes(key)?;
-    message
-        .verify_signature(context, |signature, bytes| {
-            key.verify_strict(bytes, &Signature::from_slice(signature)?)
-        })
-        .context("Invalid MLS authentication signature")
-}
-
 impl Identity {
     pub fn new(account: Uuid) -> Result<Self> {
-        let root = ed25519_dalek::SigningKey::generate(&mut OsRng);
-        let signer = ed25519_dalek::SigningKey::generate(&mut OsRng);
-        let directory = Directory {
-            account,
-            device: Uuid::new_v4(),
-            roster: Binary(Vec::new()),
-        };
+        let root = SigningKey::generate(&mut OsRng);
+        let mut identity = Self::additional(account);
         let roster = Roster(
             1,
             account,
-            directory.device,
+            identity.directory.device,
             root.verifying_key().to_bytes(),
-            signer.verifying_key().to_bytes(),
+            identity.device_key(),
         );
-        let mut directory = directory;
-        directory.roster = sign(&roster, ROSTER_CONTEXT, |bytes| {
-            use ed25519_dalek::Signer;
+        identity.directory.roster = sign(&roster, ROSTER_CONTEXT, |bytes| {
             Ok(root.sign(bytes).to_bytes().to_vec())
         })?;
-        Ok(Self {
-            directory,
-            root_seed: root.to_bytes(),
-            device_seed: signer.to_bytes(),
-        })
+        identity.root_seed = Some(root.to_bytes());
+        Ok(identity)
+    }
+
+    pub(crate) fn additional(account: Uuid) -> Self {
+        Self {
+            directory: Directory {
+                account,
+                device: Uuid::new_v4(),
+                roster: Binary(Vec::new()),
+            },
+            root_seed: None,
+            device_seed: SigningKey::generate(&mut OsRng).to_bytes(),
+        }
+    }
+
+    pub(crate) fn is_primary(&self) -> bool {
+        self.root_seed.is_some()
+    }
+
+    pub(crate) fn device_key(&self) -> [u8; 32] {
+        SigningKey::from_bytes(&self.device_seed)
+            .verifying_key()
+            .to_bytes()
+    }
+
+    pub(crate) fn sign_device(&self, bytes: &[u8]) -> Result<Vec<u8>> {
+        Ok(SigningKey::from_bytes(&self.device_seed)
+            .sign(bytes)
+            .to_bytes()
+            .to_vec())
+    }
+
+    pub(crate) fn sign_roster(&self, bytes: &[u8]) -> Result<Vec<u8>> {
+        let seed = self
+            .root_seed
+            .as_ref()
+            .context("Only the managing device can sign the device roster")?;
+        Ok(SigningKey::from_bytes(seed).sign(bytes).to_bytes().to_vec())
     }
 
     fn signer(&self) -> SignatureKeyPair {
@@ -181,33 +175,27 @@ impl Identity {
 }
 
 pub fn roster(directory: &Directory) -> Result<Roster> {
-    ensure!(
-        directory.roster.0.len() <= MAX_ROSTER_BYTES,
-        "Oversized MLS roster"
-    );
-    let message = parse(&directory.roster)?;
-    let roster: Roster = canonical(
-        message
-            .payload
-            .as_deref()
-            .context("Missing signed MLS roster")?,
-    )?;
-    ensure!(
-        roster.0 == 1
-            && roster.account() == directory.account
-            && roster.device() == directory.device
-            && !directory.device.is_nil(),
-        "MLS roster does not match the requested account and device"
-    );
-    verify(&message, ROSTER_CONTEXT, &roster.3)?;
-    Ok(roster)
+    Ok(diffract_mls_wire::roster::primary(directory)?.into())
+}
+
+impl From<diffract_mls_wire::roster::Primary> for Roster {
+    fn from(value: diffract_mls_wire::roster::Primary) -> Self {
+        Self(value.0, value.1, value.2, value.3, value.4)
+    }
 }
 
 pub fn make_package(
     provider: &OpenMlsRustCrypto,
     identity: &Identity,
 ) -> Result<diffract_mls_wire::KeyPackage> {
-    let roster = roster(&identity.directory)?;
+    make_package_for(provider, identity, &roster(&identity.directory)?)
+}
+
+fn make_package_for(
+    provider: &OpenMlsRustCrypto,
+    identity: &Identity,
+    roster: &Roster,
+) -> Result<diffract_mls_wire::KeyPackage> {
     let bundle = mls(
         KeyPackage::builder()
             .key_package_lifetime(Lifetime::new(28 * 86400))
@@ -230,6 +218,14 @@ pub fn checked_package(
     package: &diffract_mls_wire::KeyPackage,
     directory: &Directory,
 ) -> Result<KeyPackage> {
+    checked_package_for(provider, package, &roster(directory)?)
+}
+
+fn checked_package_for(
+    provider: &OpenMlsRustCrypto,
+    package: &diffract_mls_wire::KeyPackage,
+    roster: &Roster,
+) -> Result<KeyPackage> {
     let message = unpack(&package.message, MAX_KEY_PACKAGE_BYTES)?;
     let MlsMessageBodyIn::KeyPackage(package_in) = message.extract() else {
         return Err(anyhow!("Expected an MLS KeyPackage"));
@@ -241,7 +237,7 @@ pub fn checked_package(
     let leaf = checked.leaf_node();
     ensure!(
         checked.ciphersuite() == SUITE
-            && roster(directory)?.matches(leaf.credential(), leaf.signature_key().as_slice()),
+            && roster.matches(leaf.credential(), leaf.signature_key().as_slice()),
         "MLS package key does not match the verified device"
     );
     let reference = mls(checked.hash_ref(provider.crypto()), "Hash MLS package")?;
@@ -389,40 +385,13 @@ pub fn accept(
             .get(&offer.creator)
             .context("Unknown inviting device")?,
     )?;
-    let MlsMessageBodyIn::Welcome(welcome) =
-        unpack(&offer.creation.welcome, MAX_WELCOME_BYTES)?.extract()
-    else {
-        return Err(anyhow!("Expected an MLS Welcome"));
-    };
-    let config = MlsGroupJoinConfig::builder()
-        .wire_format_policy(PURE_CIPHERTEXT_WIRE_FORMAT_POLICY)
-        .use_ratchet_tree_extension(true)
-        .build();
-    let processed = mls(
-        ProcessedWelcome::new_from_welcome(provider, &config, welcome),
-        "Process MLS Welcome",
-    )?;
     let recipient = offer
         .creation
         .recipients
         .iter()
         .find(|peer| peer.account == identity.directory.account)
         .context("This invitation is for another account")?;
-    let reference = mls(
-        processed
-            .own_key_package()
-            .context("Missing local MLS package")?
-            .hash_ref(provider.crypto()),
-        "Hash own MLS package",
-    )?;
-    ensure!(
-        reference.as_slice() == recipient.package.0,
-        "MLS Welcome used a different local package"
-    );
-    let staged = mls(
-        processed.into_staged_welcome(provider, None),
-        "Stage MLS Welcome",
-    )?;
+    let staged = stage_welcome(provider, &offer.creation.welcome, &recipient.package)?;
     ensure!(
         staged.group_context().confirmed_transcript_hash() == transcript,
         "MLS Welcome transcript mismatch"
@@ -435,6 +404,39 @@ pub fn accept(
     verify_members(staged.members(), offer, members)?;
     let group = mls(staged.into_group(provider), "Apply MLS Welcome")?;
     check_group(&group, offer, members)
+}
+
+fn stage_welcome(
+    provider: &OpenMlsRustCrypto,
+    bytes: &Binary,
+    package: &Binary,
+) -> Result<StagedWelcome> {
+    let MlsMessageBodyIn::Welcome(welcome) = unpack(bytes, MAX_WELCOME_BYTES)?.extract() else {
+        return Err(anyhow!("Expected an MLS Welcome"));
+    };
+    let config = MlsGroupJoinConfig::builder()
+        .wire_format_policy(PURE_CIPHERTEXT_WIRE_FORMAT_POLICY)
+        .use_ratchet_tree_extension(true)
+        .build();
+    let processed = mls(
+        ProcessedWelcome::new_from_welcome(provider, &config, welcome),
+        "Process MLS Welcome",
+    )?;
+    let reference = mls(
+        processed
+            .own_key_package()
+            .context("Missing local MLS package")?
+            .hash_ref(provider.crypto()),
+        "Hash own MLS package",
+    )?;
+    ensure!(
+        reference.as_slice() == package.0,
+        "MLS Welcome used a different local package"
+    );
+    mls(
+        processed.into_staged_welcome(provider, None),
+        "Stage MLS Welcome",
+    )
 }
 
 pub fn confirm(
@@ -519,10 +521,8 @@ pub fn encrypt(
     plaintext: &[u8],
 ) -> Result<Frame> {
     let mut state = load(provider, group)?;
-    ensure!(
-        state.epoch().as_u64() == EPOCH as u64,
-        "MLS group is awaiting confirmation"
-    );
+    let epoch = i64::try_from(state.epoch().as_u64())?;
+    ensure!(epoch >= EPOCH, "MLS group is awaiting confirmation");
     state.set_aad(aad(group, frame));
     let message = mls(
         state.create_message(provider, &identity.signer(), plaintext),
@@ -530,8 +530,10 @@ pub fn encrypt(
     )?;
     Ok(Frame {
         id: frame,
-        epoch: EPOCH,
+        epoch,
         ciphertext: Binary(mls(message.tls_serialize_detached(), "Encode MLS message")?),
+        device: Some(identity.directory.device),
+        addition: None,
     })
 }
 
@@ -539,7 +541,7 @@ pub fn decrypt(
     provider: &OpenMlsRustCrypto,
     group: Uuid,
     frame: &Frame,
-    sender: &Directory,
+    sender: Uuid,
 ) -> Result<Vec<u8>> {
     let message = unpack(&frame.ciphertext, diffract_mls_wire::MAX_APPLICATION_BYTES)?
         .try_into_protocol_message()
@@ -547,12 +549,15 @@ pub fn decrypt(
     ensure!(
         message.wire_format() == WireFormat::PrivateMessage
             && message.content_type() == ContentType::Application
-            && message.epoch().as_u64() == EPOCH as u64
-            && frame.epoch == EPOCH
+            && i64::try_from(message.epoch().as_u64())? == frame.epoch
             && message.group_id().as_slice() == group.as_bytes(),
         "Unexpected MLS packet context"
     );
     let mut state = load(provider, group)?;
+    ensure!(
+        i64::try_from(state.epoch().as_u64())? == frame.epoch,
+        "Unexpected MLS application epoch"
+    );
     let result = mls(
         state.process_message(provider, message),
         "Authenticate MLS message",
@@ -560,12 +565,15 @@ pub fn decrypt(
     let Sender::Member(index) = result.sender() else {
         return Err(anyhow!("Expected a member-authored MLS message"));
     };
-    let leaf = state
-        .members()
-        .find(|member| member.index == *index)
-        .context("Missing MLS sender leaf")?;
     ensure!(
-        roster(sender)?.matches(result.credential(), &leaf.signature_key)
+        state.members().any(|member| member.index == *index),
+        "Missing MLS sender leaf"
+    );
+    let credential = result.credential();
+    let (account, device) = devices::credential_ids(credential)?;
+    ensure!(
+        account == sender
+            && (frame.device == Some(device) || (frame.device.is_none() && frame.epoch == EPOCH))
             && result.aad() == aad(group, frame.id),
         "MLS sender or message identifier mismatch"
     );
@@ -656,11 +664,37 @@ mod tests {
 
         let frame = encrypt(&alice_mls, &alice, id, Uuid::new_v4(), b"private text")?;
         assert_eq!(
-            decrypt(&bob_mls, id, &frame, &alice.directory)?,
+            decrypt(&bob_mls, id, &frame, alice.directory.account)?,
             b"private text"
         );
-        ensure!(decrypt(&bob_mls, id, &frame, &alice.directory).is_err());
-        ensure!(decrypt(&OpenMlsRustCrypto::default(), id, &frame, &alice.directory).is_err());
+        ensure!(decrypt(&bob_mls, id, &frame, alice.directory.account).is_err());
+        ensure!(decrypt(
+            &OpenMlsRustCrypto::default(),
+            id,
+            &frame,
+            alice.directory.account
+        )
+        .is_err());
         Ok(())
     }
+}
+#[test]
+fn identity_deserializes_the_original_managing_vault_format() -> Result<()> {
+    #[derive(Serialize)]
+    struct OriginalIdentity {
+        directory: Directory,
+        root_seed: [u8; 32],
+        device_seed: [u8; 32],
+    }
+    let identity = Identity::new(Uuid::new_v4())?;
+    let original = OriginalIdentity {
+        directory: identity.directory.clone(),
+        root_seed: *identity.root_seed.as_ref().context("missing root")?,
+        device_seed: identity.device_seed,
+    };
+    let restored: Identity = canonical(&cbor(&original)?)?;
+    assert!(restored.is_primary());
+    assert!(restored.directory == identity.directory);
+    assert_eq!(restored.device_key(), identity.device_key());
+    Ok(())
 }

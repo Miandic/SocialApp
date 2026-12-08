@@ -6,8 +6,8 @@ use std::{
 
 use anyhow::{anyhow, ensure, Context, Result};
 use diffract_mls_wire::{
-    Binary, CreateGroup, Directory, Event, Frame, Group, KeyPackage, Recipient, EPOCH, EVENT_PAGE,
-    MAX_MEMBERS, MAX_PLAINTEXT_BYTES, PACKAGE_BATCH,
+    Binary, CreateGroup, Directory, Event, Frame, Group, KeyPackage, PublicDevice, Recipient,
+    EPOCH, EVENT_PAGE, MAX_MEMBERS, MAX_PLAINTEXT_BYTES, PACKAGE_BATCH,
 };
 use openmls_rust_crypto::OpenMlsRustCrypto;
 use openmls_traits::OpenMlsProvider;
@@ -20,6 +20,11 @@ use crate::{
     relay::Relay,
     vault::Vault,
 };
+
+mod device_admission;
+mod device_pairing;
+use device_pairing::DevicePairing;
+pub use device_pairing::{PairingRequest, PairingView};
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Contact {
@@ -80,6 +85,14 @@ struct Room {
     pending: Vec<Pending>,
     #[serde(default)]
     blocked: bool,
+    #[serde(default = "initial_epoch")]
+    epoch: i64,
+    #[serde(default)]
+    admitted: BTreeMap<Uuid, PublicDevice>,
+    #[serde(default)]
+    pending_addition: Option<Frame>,
+    #[serde(default)]
+    reserved_addition: Option<Uuid>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -90,6 +103,8 @@ struct Settings {
     rooms: BTreeMap<Uuid, Room>,
     drafts: BTreeMap<Uuid, CreateGroup>,
     package_upload: Vec<KeyPackage>,
+    #[serde(default)]
+    pairing: DevicePairing,
 }
 
 type ProviderState = HashMap<Vec<u8>, Vec<u8>>;
@@ -106,6 +121,7 @@ pub struct SecureClient {
     provider: OpenMlsRustCrypto,
     local: Settings,
     offers: BTreeMap<Uuid, Group>,
+    pairing_offer: Option<PairingRequest>,
 }
 
 pub struct Conversation {
@@ -130,30 +146,59 @@ pub struct View {
     pub pending_conversations: usize,
     pub conversations: Vec<Conversation>,
     pub invitations: Vec<Invitation>,
+    pub pairing: PairingView,
 }
 
 impl SecureClient {
     pub fn connect(server: &str, username: &str, password: &str) -> Result<Self> {
+        Self::connect_profile(server, username, password, false)
+    }
+
+    pub fn connect_additional(server: &str, username: &str, password: &str) -> Result<Self> {
+        Self::connect_profile(server, username, password, true)
+    }
+
+    fn connect_profile(
+        server: &str,
+        username: &str,
+        password: &str,
+        additional: bool,
+    ) -> Result<Self> {
         let relay = Relay::login(server, username, password)?;
         let namespace = hex::encode(protocol::hash(
             format!("{}|{}", relay.origin(), relay.account()).as_bytes(),
         ));
         let directories = directories::ProjectDirs::from("org", "Diffract", "Secure Chat")
             .context("The OS has no local application data directory")?;
-        let mut client = Self::open(
+        let mut client = Self::open_profile(
             relay,
             Vault::open(
                 &directories
                     .data_local_dir()
                     .join(namespace)
-                    .join("account.vault"),
+                    .join(if additional {
+                        "additional.vault"
+                    } else {
+                        "account.vault"
+                    }),
             )?,
+            additional,
         )?;
-        client.enroll()?;
+        if client.local.identity.is_primary() {
+            client.enroll()?;
+        }
         Ok(client)
     }
 
     pub fn open(relay: Relay, vault: Vault) -> Result<Self> {
+        Self::open_profile(relay, vault, false)
+    }
+
+    pub fn open_additional(relay: Relay, vault: Vault) -> Result<Self> {
+        Self::open_profile(relay, vault, true)
+    }
+
+    fn open_profile(relay: Relay, vault: Vault, additional: bool) -> Result<Self> {
         let provider = OpenMlsRustCrypto::default();
         let local = if let Some(checkpoint) = vault.read::<Checkpoint>()? {
             ensure!(
@@ -161,16 +206,25 @@ impl SecureClient {
                     && checkpoint.settings.identity.directory.account == relay.account(),
                 "The local vault belongs to a different account or server"
             );
+            ensure!(
+                !additional || !checkpoint.settings.identity.is_primary(),
+                "This profile already has a managing device identity"
+            );
             restore(&provider, checkpoint.mls)?;
             checkpoint.settings
         } else {
             let local = Settings {
                 origin: relay.origin().into(),
-                identity: Identity::new(relay.account())?,
+                identity: if additional {
+                    Identity::additional(relay.account())
+                } else {
+                    Identity::new(relay.account())?
+                },
                 contacts: BTreeMap::new(),
                 rooms: BTreeMap::new(),
                 drafts: BTreeMap::new(),
                 package_upload: vec![],
+                pairing: DevicePairing::default(),
             };
             vault.write(&Checkpoint {
                 settings: local.clone(),
@@ -184,10 +238,12 @@ impl SecureClient {
             provider,
             local,
             offers: BTreeMap::new(),
+            pairing_offer: None,
         })
     }
 
     pub fn enroll(&mut self) -> Result<()> {
+        self.require_primary()?;
         let directory = &self.local.identity.directory;
         let published = self.relay.register(directory)?;
         ensure!(
@@ -202,6 +258,7 @@ impl SecureClient {
     }
 
     pub fn verify_contact(&mut self, username: &str, safety_code: &str) -> Result<Uuid> {
+        self.own_directory()?;
         let peer = self.relay.profile(username)?;
         ensure!(
             peer.id != self.relay.account(),
@@ -237,6 +294,7 @@ impl SecureClient {
     }
 
     pub fn start(&mut self, mut accounts: Vec<Uuid>) -> Result<Uuid> {
+        self.require_primary()?;
         accounts.sort_unstable();
         accounts.dedup();
         ensure!(
@@ -351,6 +409,7 @@ impl SecureClient {
     }
 
     pub fn accept(&mut self, id: Uuid) -> Result<()> {
+        self.require_primary()?;
         let group = self
             .offers
             .get(&id)
@@ -405,6 +464,15 @@ impl SecureClient {
     }
 
     fn queue(&mut self, id: Uuid, content: Content, upload: Option<Binary>) -> Result<Uuid> {
+        if self
+            .local
+            .rooms
+            .get(&id)
+            .is_some_and(|room| room.pending_addition.is_some())
+        {
+            self.pull(id)?;
+            self.sync_pending_addition(id)?;
+        }
         let room = self
             .local
             .rooms
@@ -417,9 +485,7 @@ impl SecureClient {
         self.check_directories(self.accounts(&room.group).collect::<Vec<_>>())?;
         let frame_id = Uuid::new_v4();
         self.change(|local, provider| {
-            let mut payload = zeroize::Zeroizing::new(vec![]);
-            ciborium::into_writer(&content, &mut *payload)?;
-            let frame = protocol::encrypt(provider, &local.identity, id, frame_id, &payload)?;
+            let frame = encrypt_content(provider, &local.identity, id, frame_id, &content)?;
             local
                 .rooms
                 .get_mut(&id)
@@ -436,9 +502,30 @@ impl SecureClient {
     }
 
     pub fn sync(&mut self) -> Result<Vec<String>> {
+        let mut errors: Vec<_> = self
+            .sync_pairing()
+            .err()
+            .map(|error| error.to_string())
+            .into_iter()
+            .collect();
+        let publication = match self.sync_device_roster() {
+            Ok(device) => device,
+            Err(error) => {
+                errors.push(error.to_string());
+                None
+            }
+        };
+        if !self.local.identity.is_primary() {
+            if let Some(publication) = &publication {
+                if let Err(error) = self.sync_additional_inbox(publication, &mut errors) {
+                    errors.push(error.to_string());
+                }
+            }
+            self.sync_live_rooms(&[], None, &mut errors);
+            return Ok(errors);
+        }
         self.replenish()?;
         let groups = self.relay.groups()?;
-        let mut errors = vec![];
         let mut offers = BTreeMap::new();
         let mut blocked = Vec::new();
         for group in groups {
@@ -472,21 +559,41 @@ impl SecureClient {
                 }
             }
         }
+        self.sync_live_rooms(&blocked, publication.as_ref(), &mut errors);
+        Ok(errors)
+    }
+
+    fn sync_live_rooms(
+        &mut self,
+        blocked: &[Uuid],
+        publication: Option<&PublicDevice>,
+        errors: &mut Vec<String>,
+    ) {
         for id in self.local.rooms.keys().copied().collect::<Vec<_>>() {
-            if !blocked.contains(&id) && !self.local.rooms[&id].blocked {
-                if let Err(error) = self.sync_room(id) {
-                    errors.push(format!(
-                        "{} · {error}",
-                        self.room_name(&self.local.rooms[&id].group)
-                    ));
+            if blocked.contains(&id) || self.local.rooms[&id].blocked {
+                continue;
+            }
+            let sync = self.sync_room(id).and_then(|()| {
+                if let Some(publication) = publication {
+                    self.maybe_add_device(id, publication)?;
                 }
+                Ok(())
+            });
+            if let Err(error) = sync {
+                errors.push(format!(
+                    "{} · {error}",
+                    self.room_name(&self.local.rooms[&id].group)
+                ));
             }
         }
-        Ok(errors)
     }
 
     fn sync_room(&mut self, id: Uuid) -> Result<()> {
         self.pull(id)?;
+        self.sync_pending_addition(id)?;
+        if self.local.rooms[&id].pending_addition.is_some() {
+            return Ok(());
+        }
         let group = self.local.rooms[&id].group.clone();
         let unsent = self.local.rooms[&id]
             .pending
@@ -502,7 +609,10 @@ impl SecureClient {
                 self.relay.upload_file(id, file.id, &upload.0)?;
             }
             let frame = item.frame;
-            let event = self.relay.send(id, &frame)?;
+            let event = match self.relay.send(id, &frame) {
+                Ok(event) => event,
+                Err(error) => return self.reconcile_send(id, error),
+            };
             if event.sender != self.relay.account()
                 || event.frame != frame
                 || event.sequence <= self.local.rooms[&id].cursor
@@ -528,6 +638,15 @@ impl SecureClient {
             })?;
         }
         self.pull(id)
+    }
+
+    fn reconcile_send(&mut self, id: Uuid, error: anyhow::Error) -> Result<()> {
+        let previous = self.local.rooms[&id].cursor;
+        self.pull(id)?;
+        if self.local.rooms[&id].cursor == previous {
+            return Err(error);
+        }
+        Ok(())
     }
 
     fn pull(&mut self, id: Uuid) -> Result<()> {
@@ -572,11 +691,23 @@ impl SecureClient {
                 "There is a gap or replay in the MLS journal"
             );
             ensure!(
-                event.frame.epoch == EPOCH
+                event.frame.epoch == room.epoch
                     && !room.messages.iter().any(|entry| entry.id == event.frame.id),
                 "The relay supplied a duplicate frame or unexpected MLS epoch"
             );
-            let content = if event.sender == local.identity.directory.account {
+            let own_echo = event.sender == local.identity.directory.account
+                && (event.frame.device == Some(local.identity.directory.device)
+                    || (event.frame.device.is_none()
+                        && local.identity.is_primary()
+                        && room.epoch == EPOCH));
+            if event.frame.addition.is_some() {
+                device_admission::apply_addition(room, &local.identity, provider, event, own_echo)?;
+                return Ok(());
+            }
+            if room.pending_addition.take().is_some() {
+                protocol::devices::discard(provider, id)?;
+            }
+            let content = if own_echo {
                 let position = room
                     .pending
                     .iter()
@@ -600,15 +731,11 @@ impl SecureClient {
                             .any(|peer| peer.account == event.sender),
                     "The relay attributed a frame to an account outside this conversation"
                 );
-                let sender = local
-                    .contacts
-                    .get(&event.sender)
-                    .context("Messages require a verified contact")?;
                 let bytes = zeroize::Zeroizing::new(protocol::decrypt(
                     provider,
                     id,
                     &event.frame,
-                    &sender.directory,
+                    event.sender,
                 )?);
                 let content = ciborium::from_reader(bytes.as_slice())
                     .context("Unsupported MLS message body")?;
@@ -662,7 +789,7 @@ impl SecureClient {
             .into_iter()
             .map(|account| {
                 let expected = if account == self.relay.account() {
-                    &self.local.identity.directory
+                    self.own_directory()?
                 } else {
                     &self
                         .local
@@ -670,10 +797,11 @@ impl SecureClient {
                         .get(&account)
                         .context("Verify every participant before continuing")?
                         .directory
-                };
+                }
+                .clone();
                 let offered = self.relay.directory(account)?;
                 ensure!(
-                    *expected == offered,
+                    expected == offered,
                     "The relay changed a verified device. The conversation is locked"
                 );
                 Ok((account, offered))
@@ -733,11 +861,12 @@ impl SecureClient {
         Ok(View {
             account,
             username: self.relay.username().into(),
-            code: protocol::roster(&self.local.identity.directory)?.hex_code(),
+            code: self.safety_code()?,
             contacts,
             pending_conversations: self.local.drafts.len(),
             conversations,
             invitations,
+            pairing: self.pairing_view()?,
         })
     }
 
@@ -774,7 +903,26 @@ fn new_room(group: Group) -> Room {
         messages: vec![],
         pending: vec![],
         blocked: false,
+        epoch: EPOCH,
+        admitted: BTreeMap::new(),
+        pending_addition: None,
+        reserved_addition: None,
     }
+}
+
+fn initial_epoch() -> i64 {
+    EPOCH
+}
+
+fn encrypt_content(
+    provider: &OpenMlsRustCrypto,
+    identity: &Identity,
+    group: Uuid,
+    frame: Uuid,
+    content: &Content,
+) -> Result<Frame> {
+    let payload = zeroize::Zeroizing::new(protocol::cbor(content)?);
+    protocol::encrypt(provider, identity, group, frame, &payload)
 }
 
 fn snapshot(provider: &OpenMlsRustCrypto) -> Result<ProviderState> {

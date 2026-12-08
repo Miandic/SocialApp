@@ -2,8 +2,8 @@ use std::{io::Read, time::Duration};
 
 use anyhow::{bail, ensure, Context, Result};
 use diffract_mls_wire::{
-    CreateGroup, Directory, Event, Frame, Group, KeyPackage, Reservation, EVENT_PAGE,
-    MAX_FILE_CIPHERTEXT_BYTES,
+    Binary, CreateGroup, DeviceWelcome, Directory, Event, Frame, Group, KeyPackage, PairingMailbox,
+    PublicDevice, Reservation, EVENT_PAGE, MAX_FILE_CIPHERTEXT_BYTES, WELCOME_PAGE,
 };
 use reqwest::{
     blocking::{Client, Response},
@@ -205,6 +205,108 @@ impl Relay {
 
     pub fn create(&mut self, group: &CreateGroup) -> Result<Group> {
         self.call(Method::POST, &format!("{PREFIX}/groups"), Some(group))
+    }
+
+    pub fn public_device(&mut self, account: Uuid) -> Result<Option<PublicDevice>> {
+        self.call(
+            Method::GET,
+            &format!("{PREFIX}/accounts/{account}/additional-device"),
+            None::<&()>,
+        )
+    }
+
+    pub fn publish_device(&mut self, device: &PublicDevice) -> Result<PublicDevice> {
+        self.call(Method::POST, &format!("{PREFIX}/devices"), Some(device))
+    }
+
+    pub fn device_package_count(&mut self, device: Uuid) -> Result<i64> {
+        self.call(
+            Method::GET,
+            &format!("{PREFIX}/devices/{device}/packages"),
+            None::<&()>,
+        )
+    }
+
+    pub fn upload_device_packages(&mut self, device: Uuid, packages: &[KeyPackage]) -> Result<()> {
+        self.call(
+            Method::POST,
+            &format!("{PREFIX}/devices/{device}/packages"),
+            Some(packages),
+        )
+    }
+
+    pub fn reserve_device_package(
+        &mut self,
+        device: Uuid,
+        reservation: Uuid,
+    ) -> Result<Option<KeyPackage>> {
+        self.call(
+            Method::POST,
+            &format!("{PREFIX}/devices/{device}/packages/reserve"),
+            Some(&Reservation {
+                request: reservation,
+            }),
+        )
+    }
+
+    pub fn device_welcomes(&mut self, device: Uuid) -> Result<Vec<DeviceWelcome>> {
+        let url = format!("{PREFIX}/devices/{device}/welcomes");
+        let mut path = url.clone();
+        let mut after = None;
+        let mut result = Vec::new();
+        loop {
+            let page: Vec<DeviceWelcome> = self.call(Method::GET, &path, None::<&()>)?;
+            ensure!(
+                page.len() <= WELCOME_PAGE,
+                "The relay exceeded the MLS Welcome page size"
+            );
+            let last = page.len() < WELCOME_PAGE;
+            for welcome in page {
+                let id = welcome.group.creation.group;
+                ensure!(
+                    after.is_none_or(|cursor| cursor < id),
+                    "The relay reordered the MLS Welcome catalog"
+                );
+                after = Some(id);
+                result.push(welcome);
+            }
+            if last {
+                return Ok(result);
+            }
+            path = format!("{url}?after={}", after.context("Missing Welcome cursor")?);
+        }
+    }
+
+    pub fn start_pairing(&mut self, session: Uuid) -> Result<()> {
+        self.call(
+            Method::POST,
+            &format!("{PREFIX}/pairings/{session}"),
+            None::<&()>,
+        )
+    }
+
+    pub fn pairing(&mut self, session: Uuid) -> Result<PairingMailbox> {
+        self.call(
+            Method::GET,
+            &format!("{PREFIX}/pairings/{session}"),
+            None::<&()>,
+        )
+    }
+
+    pub fn request_pairing(&mut self, session: Uuid, packet: &Binary) -> Result<()> {
+        self.call(
+            Method::PUT,
+            &format!("{PREFIX}/pairings/{session}/request"),
+            Some(packet),
+        )
+    }
+
+    pub fn approve_pairing(&mut self, session: Uuid, packet: &Binary) -> Result<()> {
+        self.call(
+            Method::PUT,
+            &format!("{PREFIX}/pairings/{session}/approval"),
+            Some(packet),
+        )
     }
 
     pub fn groups(&mut self) -> Result<Vec<Group>> {

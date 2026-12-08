@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
 };
 use diffract_mls_wire::{
-    Binary, CreateGroup, Directory, Event, Frame, Group, KeyPackage, Reservation, EPOCH,
+    Addition, Binary, CreateGroup, Directory, Event, Frame, Group, KeyPackage, Reservation, EPOCH,
     EVENT_PAGE, MAX_APPLICATION_BYTES, MAX_FILE_CIPHERTEXT_BYTES, MAX_KEY_PACKAGE_BYTES,
     MAX_MEMBERS, MAX_ROSTER_BYTES, MAX_WELCOME_BYTES, PACKAGE_BATCH,
 };
@@ -18,7 +18,9 @@ use crate::{
     state::AppState,
 };
 
+mod devices;
 mod files;
+mod pairings;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -31,6 +33,8 @@ pub fn router() -> Router<AppState> {
         )
         .route("/groups", get(groups).post(create_group))
         .route("/groups/{group}/events", get(events).post(append_event))
+        .merge(devices::router())
+        .nest("/pairings", pairings::router())
         .route(
             "/groups/{group}/files/{object}",
             get(files::download)
@@ -359,6 +363,33 @@ struct EventPage {
     after: i64,
 }
 
+#[derive(sqlx::FromRow)]
+struct EventRow {
+    sequence: i64,
+    sender_id: Uuid,
+    frame_id: Uuid,
+    ciphertext: Vec<u8>,
+    epoch: i64,
+    sender_device: Option<Uuid>,
+    addition: Option<DbJson<Addition>>,
+}
+
+impl EventRow {
+    fn into_event(self) -> Event {
+        Event {
+            sequence: self.sequence,
+            sender: self.sender_id,
+            frame: Frame {
+                id: self.frame_id,
+                epoch: self.epoch,
+                ciphertext: Binary(self.ciphertext),
+                device: self.sender_device,
+                addition: self.addition.map(|row| row.0),
+            },
+        }
+    }
+}
+
 async fn events(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -378,8 +409,8 @@ async fn events(
     if !allowed {
         return Err(AppError::Forbidden);
     }
-    let rows = sqlx::query_as::<_, (i64, Uuid, Uuid, Vec<u8>)>(
-        "SELECT sequence, sender_id, frame_id, ciphertext FROM mls_events
+    let rows = sqlx::query_as::<_, EventRow>(
+        "SELECT * FROM mls_events
          WHERE group_id = $1 AND sequence > $2 ORDER BY sequence LIMIT $3",
     )
     .bind(group)
@@ -387,19 +418,7 @@ async fn events(
     .bind(EVENT_PAGE as i64)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(
-        rows.into_iter()
-            .map(|(sequence, sender, id, ciphertext)| Event {
-                sequence,
-                sender,
-                frame: Frame {
-                    id,
-                    epoch: EPOCH,
-                    ciphertext: Binary(ciphertext),
-                },
-            })
-            .collect(),
-    ))
+    Ok(Json(rows.into_iter().map(EventRow::into_event).collect()))
 }
 
 async fn append_event(
@@ -408,15 +427,22 @@ async fn append_event(
     Path(group): Path<Uuid>,
     Json(frame): Json<Frame>,
 ) -> AppResult<Json<Event>> {
+    let max = if frame.addition.is_some() {
+        MAX_WELCOME_BYTES
+    } else {
+        MAX_APPLICATION_BYTES
+    };
     if frame.id.is_nil()
-        || frame.epoch != EPOCH
-        || !bounded(&frame.ciphertext, MAX_APPLICATION_BYTES)
+        || frame.epoch < EPOCH
+        || (frame.epoch > EPOCH && frame.device.is_none())
+        || !bounded(&frame.ciphertext, max)
     {
         return Err(invalid("Invalid MLS frame"));
     }
     let mut tx = state.db.begin().await?;
-    let head: i64 = sqlx::query_scalar(
-        "SELECT g.head FROM mls_groups g INNER JOIN mls_group_members m ON m.group_id = g.id
+    let (head, epoch, primary) = sqlx::query_as::<_, (i64, i64, Uuid)>(
+        "SELECT g.head, g.epoch, d.device_id FROM mls_groups g INNER JOIN mls_group_members m ON m.group_id = g.id
+         INNER JOIN mls_directories d ON d.account_id = m.account_id
          WHERE g.id = $1 AND m.account_id = $2 FOR UPDATE OF g",
     )
     .bind(group)
@@ -424,39 +450,113 @@ async fn append_event(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(AppError::Forbidden)?;
-    let previous = sqlx::query_as::<_, (i64, Uuid, Vec<u8>)>(
-        "SELECT sequence, sender_id, ciphertext FROM mls_events WHERE group_id = $1 AND frame_id = $2",
+    let previous = sqlx::query_as::<_, EventRow>(
+        "SELECT * FROM mls_events WHERE group_id = $1 AND frame_id = $2",
     )
     .bind(group)
     .bind(frame.id)
     .fetch_optional(&mut *tx)
     .await?;
-    let sequence = if let Some((sequence, sender, ciphertext)) = previous {
-        if sender != auth.user_id || ciphertext != frame.ciphertext.0 {
+    if let Some(previous) = previous {
+        let event = previous.into_event();
+        if event.sender != auth.user_id || event.frame != frame {
             return Err(conflict("MLS frame identifier already has different bytes"));
         }
-        sequence
-    } else {
-        let sequence = head + 1;
-        sqlx::query("INSERT INTO mls_events VALUES ($1, $2, $3, $4, $5)")
-            .bind(group)
-            .bind(sequence)
-            .bind(auth.user_id)
-            .bind(frame.id)
-            .bind(&frame.ciphertext.0)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("UPDATE mls_groups SET head = $2 WHERE id = $1")
-            .bind(group)
-            .bind(sequence)
-            .execute(&mut *tx)
-            .await?;
-        sequence
-    };
+        tx.commit().await?;
+        return Ok(Json(event));
+    }
+    if frame.epoch != epoch {
+        return Err(conflict("MLS epoch changed"));
+    }
+    if let Some(device) = frame.device.filter(|device| *device != primary) {
+        let joined: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM mls_events WHERE group_id = $1 AND sender_id = $2 AND target_device = $3)",
+        ).bind(group).bind(auth.user_id).bind(device).fetch_one(&mut *tx).await?;
+        if !joined {
+            return Err(AppError::Forbidden);
+        }
+    }
+    let mut next_epoch = epoch;
+    if let Some(addition) = &frame.addition {
+        if frame.device != Some(primary) {
+            return Err(AppError::Forbidden);
+        }
+        if addition.after != head {
+            return Err(conflict("MLS journal advanced before the Commit"));
+        }
+        consume_addition(&mut tx, &frame, group, auth.user_id, addition).await?;
+        next_epoch += 1;
+    }
+    let sequence = head + 1;
+    sqlx::query("INSERT INTO mls_events (group_id, sequence, sender_id, frame_id, ciphertext, epoch, sender_device, addition, target_device)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
+        .bind(group).bind(sequence).bind(auth.user_id).bind(frame.id).bind(&frame.ciphertext.0)
+        .bind(frame.epoch).bind(frame.device).bind(frame.addition.as_ref().map(DbJson))
+        .bind(frame.addition.as_ref().map(|addition| addition.target)).execute(&mut *tx).await?;
+    sqlx::query("UPDATE mls_groups SET head = $2, epoch = $3 WHERE id = $1")
+        .bind(group)
+        .bind(sequence)
+        .bind(next_epoch)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(Json(Event {
         sequence,
         sender: auth.user_id,
         frame,
     }))
+}
+
+async fn consume_addition(
+    tx: &mut sqlx::PgConnection,
+    frame: &Frame,
+    group: Uuid,
+    account: Uuid,
+    addition: &Addition,
+) -> AppResult<()> {
+    if addition.target.is_nil()
+        || addition.reservation.is_nil()
+        || addition.package.0.len() != 32
+        || !(2..=MAX_MEMBERS).contains(&addition.directories.len())
+        || addition.additional_devices.len() > MAX_MEMBERS
+        || !bounded(&addition.welcome, MAX_WELCOME_BYTES)
+        || !bounded(&addition.admission, MAX_KEY_PACKAGE_BYTES)
+    {
+        return Err(invalid("Invalid MLS device admission"));
+    }
+    let (device, roster) = sqlx::query_as::<_, (Uuid, Vec<u8>)>(
+        "SELECT device_id, roster FROM mls_directories WHERE account_id = $1",
+    )
+    .bind(account)
+    .fetch_one(&mut *tx)
+    .await?;
+    diffract_mls_wire::roster::verify_admission(
+        &Directory {
+            account,
+            device,
+            roster: Binary(roster),
+        },
+        group,
+        account,
+        frame,
+    )
+    .map_err(|_| invalid("Invalid device admission signature"))?;
+    let (_, publication) = addition
+        .additional_devices
+        .iter()
+        .find(|(owner, device)| *owner == account && device.device == addition.target)
+        .ok_or_else(|| invalid("Missing signed roster for the admitted device"))?;
+    let consumed = sqlx::query("UPDATE mls_device_packages p SET group_id = $4
+        FROM mls_additional_devices d WHERE p.device_id = d.device_id AND d.account_id = $1 AND d.device_id = $2
+          AND p.reference = $3 AND p.group_id IS NULL AND p.reservation = $5 AND p.expires_at > NOW()
+          AND d.publication = $6
+          AND NOT EXISTS (SELECT 1 FROM mls_events WHERE group_id = $4 AND target_device = $2)")
+        .bind(account).bind(addition.target).bind(&addition.package.0).bind(group).bind(addition.reservation).bind(DbJson(publication))
+        .execute(&mut *tx).await?.rows_affected();
+    if consumed != 1 {
+        return Err(conflict(
+            "Device package expired, was consumed, or the device has joined",
+        ));
+    }
+    Ok(())
 }

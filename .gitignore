@@ -1,5 +1,7 @@
 # Rust
 backend/target/
+secure-client/target/
+mls-wire/target/
 **/*.rs.bk
 
 # Node

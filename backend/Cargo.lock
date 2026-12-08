@@ -1071,6 +1071,7 @@ dependencies = [
  "base64",
  "bytes",
  "chrono",
+ "diffract-mls-wire",
  "dotenvy",
  "elasticsearch",
  "futures",
@@ -1090,6 +1091,15 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "validator",
+]
+
+[[package]]
+name = "diffract-mls-wire"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "serde",
+ "uuid",
 ]
 
 [[package]]

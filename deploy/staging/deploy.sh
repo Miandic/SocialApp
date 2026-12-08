@@ -18,9 +18,10 @@ previous=$(cat .release 2>/dev/null || true)
 docker image load --quiet
 docker image inspect "diffract-staging-backend:$release" "diffract-staging-proxy:$release" >/dev/null
 
+probe=(curl -fsS --retry 5 --retry-all-errors --retry-delay 2 --max-time 5)
 if "${compose[@]}" up -d --wait --wait-timeout 120 &&
-    curl -fsS --retry 5 --retry-connrefused --max-time 5 http://127.0.0.1:8080/api/health &&
-    [[ $(curl -fsS --max-time 5 http://127.0.0.1:8080/revision.txt) == "$release" ]]; then
+    "${probe[@]}" http://127.0.0.1:8080/api/health &&
+    [[ $("${probe[@]}" http://127.0.0.1:8080/revision.txt) == "$release" ]]; then
     printf '%s\n' "$release" > .release.new
     mv -f .release.new .release
     echo "Deployed $release"

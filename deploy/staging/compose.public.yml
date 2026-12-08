@@ -1,5 +1,7 @@
 services:
   proxy:
+    environment:
+      TLS_DEFAULT_SERVER_NAME: 138.124.4.251
     ports:
       - "80:80"
       - "443:443"

@@ -13,6 +13,9 @@ GitHub Actions собирает бэкенд и фронтенд, поднима
 на VPS. Pull request запускает проверки. Текущий коммит доступен в
 [`/revision.txt`](https://diffract.ru/revision.txt).
 
+В нативном MLS-клиенте укажи `https://diffract.ru` в поле сервера
+или через переменную окружения `DIFFRACT_API_URL`.
+
 ## VPS
 
 На этой машине можно войти командой `ssh diffract`. На сервере конфигурация

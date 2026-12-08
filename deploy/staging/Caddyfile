@@ -1,5 +1,6 @@
 {
 	admin off
+	default_sni {$TLS_DEFAULT_SERVER_NAME:localhost}
 }
 
 (diffract) {

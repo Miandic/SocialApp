@@ -21,13 +21,13 @@ use super::repo::MessengerRepo;
 #[derive(Debug, Deserialize)]
 pub struct WsAuthQuery {
     pub token: String,
-    pub device_id: Uuid,
+    pub device_id: Option<Uuid>,
 }
 
 /// WebSocket upgrade handler.
 ///
 /// The browser WebSocket API cannot send custom headers, so credentials are
-/// passed via query params: `/api/messenger/ws?token=<jwt>&device_id=<uuid>`.
+/// passed via query params. The encrypted browser chat also requires a device ID.
 pub async fn ws_handler(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
@@ -47,15 +47,18 @@ pub async fn ws_handler(
         ));
     }
 
-    // Verify the claimed device belongs to this user
-    if !DevicesRepo::device_belongs_to_user(&state.db, query.device_id, claims.sub).await? {
-        return Err(crate::errors::AppError::Unauthorized(
-            "Device not registered for this account".into(),
-        ));
-    }
-
     let user_id = claims.sub;
-    let device_id = query.device_id;
+    let device_id = match query.device_id {
+        Some(device_id) if DevicesRepo::device_belongs_to_user(&state.db, device_id, user_id).await? => {
+            Some(device_id)
+        }
+        None if state.config.plain_web_chat => None,
+        _ => {
+            return Err(crate::errors::AppError::Unauthorized(
+                "Device not registered for this account".into(),
+            ));
+        }
+    };
     let username = claims.username;
 
     Ok(ws.on_upgrade(move |socket| {
@@ -67,22 +70,24 @@ async fn handle_socket(
     socket: WebSocket,
     state: AppState,
     user_id: Uuid,
-    device_id: Uuid,
+    device_id: Option<Uuid>,
     username: String,
 ) {
     let (mut sender, mut receiver) = socket.split();
 
-    let mut hub_rx = state.hub.register(user_id, device_id).await;
+    let connection_id = device_id.unwrap_or_else(Uuid::new_v4);
+    let mut hub_rx = state.hub.register(user_id, connection_id).await;
 
-    // Update last_seen timestamp for this device
-    if let Err(e) = DevicesRepo::touch_last_seen(&state.db, device_id).await {
-        tracing::warn!("Failed to touch last_seen for device {device_id}: {e}");
+    if let Some(device_id) = device_id {
+        if let Err(e) = DevicesRepo::touch_last_seen(&state.db, device_id).await {
+            tracing::warn!("Failed to touch last_seen for device {device_id}: {e}");
+        }
     }
 
-    tracing::info!("WS connected: {username} / device {device_id}");
+    tracing::info!("WS connected: {username} / connection {connection_id}");
 
     // Forward hub messages → WebSocket
-    let send_task = tokio::spawn(async move {
+    let mut send_task = tokio::spawn(async move {
         while let Some(msg) = hub_rx.recv().await {
             let text = match serde_json::to_string(&msg) {
                 Ok(s) => s,
@@ -101,7 +106,7 @@ async fn handle_socket(
     let hub = state.hub.clone();
     let recv_state = state.clone();
     let username_clone = username.clone();
-    let recv_task = tokio::spawn(async move {
+    let mut recv_task = tokio::spawn(async move {
         while let Some(Ok(msg)) = receiver.next().await {
             match msg {
                 Message::Text(text) => {
@@ -124,12 +129,12 @@ async fn handle_socket(
     });
 
     tokio::select! {
-        _ = send_task => {},
-        _ = recv_task => {},
+        _ = &mut send_task => recv_task.abort(),
+        _ = &mut recv_task => send_task.abort(),
     }
 
-    state.hub.unregister(user_id, device_id).await;
-    tracing::info!("WS disconnected: {username} / device {device_id}");
+    state.hub.unregister(user_id, connection_id).await;
+    tracing::info!("WS disconnected: {username} / connection {connection_id}");
 }
 
 async fn chat_member_ids(state: &AppState, chat_id: Uuid) -> Vec<Uuid> {
@@ -146,14 +151,14 @@ async fn handle_client_message(
     state: &AppState,
     hub: &ConnectionHub,
     sender_id: Uuid,
-    sender_device_id: Uuid,
+    sender_device_id: Option<Uuid>,
     sender_username: &str,
     msg: WsClientMessage,
 ) {
     match msg {
         WsClientMessage::SendMessage {
             chat_id,
-            device_ciphertexts,
+            payload,
             message_type,
         } => {
             if !MessengerRepo::is_chat_member(&state.db, chat_id, sender_id)
@@ -171,6 +176,55 @@ async fn handle_client_message(
             }
 
             let msg_type = message_type.as_deref().unwrap_or("text");
+
+            let (sender_device_id, device_ciphertexts) = match (payload, sender_device_id) {
+                (MessagePayload::Plain { encrypted_content, nonce }, _) if state.config.plain_web_chat => {
+                    let stored = match MessengerRepo::store_message(
+                        &state.db, chat_id, sender_id, &encrypted_content, &nonce, msg_type,
+                    )
+                    .await
+                    {
+                        Ok(message) => message,
+                        Err(e) => {
+                            tracing::error!("Failed to store message: {e}");
+                            return;
+                        }
+                    };
+                    let member_ids = chat_member_ids(state, chat_id).await;
+                    hub.send_to_users(
+                        &member_ids,
+                        WsServerMessage::NewMessage {
+                            id: stored.id,
+                            chat_id,
+                            sender_id,
+                            sender_device_id: None,
+                            sender_username: sender_username.to_string(),
+                            sender_identity_key: None,
+                            encrypted_content: stored.encrypted_content,
+                            nonce: stored.nonce,
+                            message_type: stored.message_type,
+                            created_at: stored.created_at,
+                        },
+                    )
+                    .await;
+                    return;
+                }
+                (MessagePayload::PerDevice { device_ciphertexts }, Some(device_id))
+                    if !state.config.plain_web_chat =>
+                {
+                    (device_id, device_ciphertexts)
+                }
+                _ => {
+                    hub.send_to_user(
+                        sender_id,
+                        WsServerMessage::Error {
+                            message: "Message format does not match the browser chat mode".into(),
+                        },
+                    )
+                    .await;
+                    return;
+                }
+            };
 
             let stored = match MessengerRepo::store_message_e2ee(
                 &state.db,
@@ -222,9 +276,9 @@ async fn handle_client_message(
                             id: stored.id,
                             chat_id,
                             sender_id,
-                            sender_device_id,
+                            sender_device_id: Some(sender_device_id),
                             sender_username: sender_username.to_string(),
-                            sender_identity_key: sender_identity_key.clone(),
+                            sender_identity_key: Some(sender_identity_key.clone()),
                             encrypted_content: dc
                                 .map(|d| d.encrypted_content.clone())
                                 .unwrap_or_else(|| stored.encrypted_content.clone()),
@@ -262,24 +316,26 @@ async fn handle_client_message(
             chat_id,
             message_id,
         } => {
-            if let Err(e) =
-                MessengerRepo::update_last_read(&state.db, chat_id, sender_id, message_id).await
-            {
-                tracing::warn!("Failed to update last read: {e}");
-            }
-
-            let other_ids: Vec<Uuid> = chat_member_ids(state, chat_id)
-                .await
-                .into_iter()
-                .filter(|&id| id != sender_id)
-                .collect();
+            let last_read_at =
+                match MessengerRepo::update_last_read(&state.db, chat_id, sender_id, message_id)
+                    .await
+                {
+                    Ok(Some(last_read_at)) => last_read_at,
+                    Ok(None) => return,
+                    Err(e) => {
+                        tracing::warn!("Failed to update last read: {e}");
+                        return;
+                    }
+                };
+            let member_ids = chat_member_ids(state, chat_id).await;
 
             hub.send_to_users(
-                &other_ids,
+                &member_ids,
                 WsServerMessage::MessagesRead {
                     chat_id,
                     user_id: sender_id,
                     last_read_message_id: message_id,
+                    last_read_at,
                 },
             )
             .await;

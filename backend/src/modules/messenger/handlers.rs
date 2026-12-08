@@ -14,6 +14,10 @@ use crate::state::AppState;
 use super::models::*;
 use super::repo::MessengerRepo;
 
+pub async fn chat_mode(State(state): State<AppState>) -> Json<bool> {
+    Json(state.config.plain_web_chat)
+}
+
 /// Create a new chat (DM or group).
 pub async fn create_chat(
     State(state): State<AppState>,
@@ -145,6 +149,8 @@ async fn build_chat_response(
             display_name: user.display_name,
             avatar_url: user.avatar_url,
             role: m.role.clone(),
+            last_read_message_id: m.last_read_message_id,
+            last_read_at: m.last_read_at,
         });
     }
 

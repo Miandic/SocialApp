@@ -305,7 +305,7 @@ input:focus, textarea:focus {
 /* ─── Chat layout ─── */
 .chat-layout {
   display: grid;
-  grid-template-columns: 280px 1fr;
+  grid-template-columns: 280px minmax(0, 1fr);
   gap: 0;
   height: calc(100vh - 100px);
   border: 1px solid var(--border);
@@ -817,6 +817,7 @@ input:focus, textarea:focus {
 /* ─── Contenteditable chat input ─── */
 .chat-input-field {
   flex: 1;
+  min-width: 0;
   min-height: 38px;
   max-height: 160px;
   overflow-y: auto;
@@ -848,6 +849,34 @@ input:focus, textarea:focus {
 
 .chat-input-field::-webkit-scrollbar {
   display: none;
+}
+
+@media (max-width: 640px) {
+  #header,
+  .nav-links {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .chat-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: clamp(90px, 22dvh, 156px) minmax(0, 1fr);
+    height: calc(100dvh - 128px);
+  }
+
+  .chat-sidebar {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .chat-input {
+    gap: 6px;
+    padding-inline: 8px;
+  }
+
+  .message {
+    max-width: 85%;
+  }
 }
 
 /* ─── Format menu ─── */

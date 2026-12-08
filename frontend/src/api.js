@@ -1,6 +1,7 @@
 // ─── API Client for Diffract backend ───
 
 const BASE = "/api";
+let refreshing = null;
 
 function getToken() {
   return localStorage.getItem("access_token");
@@ -26,7 +27,7 @@ async function request(method, path, body = null) {
 
   const res = await fetch(`${BASE}${path}`, opts);
 
-  if (res.status === 401) {
+  if (res.status === 401 && token) {
     // Try refresh
     const refreshed = await tryRefresh();
     if (refreshed) {
@@ -44,10 +45,19 @@ async function request(method, path, body = null) {
   return res.json();
 }
 
-async function tryRefresh() {
+function tryRefresh() {
   const refreshToken = localStorage.getItem("refresh_token");
-  if (!refreshToken) return false;
+  if (!refreshToken) return Promise.resolve(false);
+  if (refreshing?.token === refreshToken) return refreshing.promise;
 
+  const promise = refreshTokens(refreshToken).finally(() => {
+    if (refreshing?.promise === promise) refreshing = null;
+  });
+  refreshing = { token: refreshToken, promise };
+  return promise;
+}
+
+async function refreshTokens(refreshToken) {
   try {
     const res = await fetch(`${BASE}/auth/refresh`, {
       method: "POST",
@@ -56,6 +66,7 @@ async function tryRefresh() {
     });
     if (!res.ok) return false;
     const data = await res.json();
+    if (localStorage.getItem("refresh_token") !== refreshToken) return false;
     setTokens(data.access_token, data.refresh_token);
     return true;
   } catch {
@@ -67,7 +78,12 @@ async function tryRefresh() {
 export const auth = {
   register: (data) => request("POST", "/auth/register", data),
   login: (data) => request("POST", "/auth/login", data),
-  logout: () => request("POST", "/auth/logout"),
+  logout: async () => {
+    await refreshing?.promise;
+    return request("POST", "/auth/logout/session", {
+      refresh_token: localStorage.getItem("refresh_token") || "",
+    });
+  },
   me: () => request("GET", "/auth/me"),
   /** Verify the current user's password server-side.
    *  Resolves on success; throws on wrong password or network error. */
@@ -113,6 +129,7 @@ export const devices = {
 
 // ─── Messenger ───
 export const messenger = {
+  getPlainWebChat: () => request("GET", "/messenger/mode"),
   createChat: (data) => request("POST", "/messenger/chats", data),
   listChats: (deviceId) => {
     const qs = deviceId ? `?device_id=${encodeURIComponent(deviceId)}` : "";
@@ -127,9 +144,10 @@ export const messenger = {
   connectWs: (deviceId) => {
     const token = getToken();
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    const query = new URLSearchParams({ token });
+    if (deviceId) query.set("device_id", deviceId);
     const ws = new WebSocket(
-      `${protocol}//${location.host}/api/messenger/ws` +
-        `?token=${encodeURIComponent(token)}&device_id=${encodeURIComponent(deviceId)}`
+      `${protocol}//${location.host}/api/messenger/ws?${query}`
     );
     return ws;
   },
@@ -137,15 +155,15 @@ export const messenger = {
 
 // ─── Media ───
 export const media = {
-  upload: async (files) => {
+  upload: async (files, { download = false } = {}) => {
     const form = new FormData();
     for (const f of files) form.append("files", f);
     const token = getToken();
     const headers = {};
     if (token) headers["Authorization"] = `Bearer ${token}`;
 
-    const doFetch = () =>
-      fetch(`${BASE}/media/upload`, { method: "POST", headers, body: form });
+    const url = `${BASE}/media/upload${download ? "?download=true" : ""}`;
+    const doFetch = () => fetch(url, { method: "POST", headers, body: form });
 
     let res = await doFetch();
     if (res.status === 401) {

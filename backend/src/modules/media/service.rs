@@ -1,5 +1,6 @@
 use aws_sdk_s3::Client as S3Client;
 use aws_sdk_s3::primitives::ByteStream;
+use std::fmt::Write;
 use uuid::Uuid;
 
 use crate::config::Config;
@@ -34,6 +35,7 @@ impl MediaService {
         endpoint: &str,
         bucket: &str,
         content_type: &str,
+        download_name: Option<&str>,
         data: Vec<u8>,
     ) -> AppResult<(String, String)> {
         let extension = match content_type {
@@ -61,6 +63,7 @@ impl MediaService {
             .key(&key)
             .body(ByteStream::from(data))
             .content_type(content_type)
+            .set_content_disposition(download_name.map(attachment_disposition))
             .send()
             .await
             .map_err(|e| AppError::Internal(anyhow::anyhow!("S3 upload failed: {e}")))?;
@@ -87,4 +90,16 @@ impl MediaService {
             Err(e) => tracing::warn!("Could not set bucket policy for '{bucket}': {e}"),
         }
     }
+}
+
+fn attachment_disposition(name: &str) -> String {
+    let mut disposition = String::from("attachment; filename*=UTF-8''");
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_') {
+            disposition.push(char::from(byte));
+        } else {
+            let _ = write!(disposition, "%{byte:02X}");
+        }
+    }
+    disposition
 }

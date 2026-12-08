@@ -5,11 +5,8 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/api": {
-        target: "http://localhost:3000",
+        target: process.env.DIFFRACT_API_ORIGIN || "http://127.0.0.1:3000",
         changeOrigin: true,
-      },
-      "/api/messenger/ws": {
-        target: "ws://localhost:3000",
         ws: true,
       },
     },

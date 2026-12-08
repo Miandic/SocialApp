@@ -1,0 +1,108 @@
+x-service: &service
+  restart: unless-stopped
+  logging:
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  backend:
+    <<: *service
+    image: diffract-staging-backend:${STAGING_RELEASE:?required}
+    environment:
+      DATABASE_URL: postgres://diffract:${POSTGRES_PASSWORD:?required}@postgres:5432/diffract
+      REDIS_URL: redis://:${REDIS_PASSWORD:?required}@redis:6379/
+      S3_ENDPOINT: http://object-store:9000
+      MEDIA_PUBLIC_BASE_URL: ""
+      S3_BUCKET: diffract-media
+      S3_ACCESS_KEY: diffract
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?required}
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+      JWT_SECRET: ${JWT_SECRET:?required}
+      JWT_ACCESS_TTL_SECS: "900"
+      JWT_REFRESH_TTL_SECS: "2592000"
+      PLAIN_WEB_CHAT: "true"
+      RUST_LOG: diffract=info,tower_http=off
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      object-store:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/health"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+  proxy:
+    <<: *service
+    image: diffract-staging-proxy:${STAGING_RELEASE:?required}
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${STAGING_HTTP_PORT:-8080}:8080"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/health"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+
+  postgres:
+    <<: *service
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: diffract
+      POSTGRES_USER: diffract
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "diffract", "-d", "diffract"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+
+  redis:
+    <<: *service
+    image: redis:7-alpine
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?required}
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?required}", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+
+  object-store:
+    <<: *service
+    image: pgsty/silo@sha256:03a0c8c46c8d171499b7a7765aaea4e868b1efa6c2706b792f863ceffcf3a293
+    environment:
+      MINIO_ROOT_USER: diffract
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:?required}
+    command: ["server", "/data"]
+    volumes:
+      - object-store-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/ready"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+
+volumes:
+  postgres-data:
+  redis-data:
+  object-store-data:
+  caddy-data:
+  caddy-config:

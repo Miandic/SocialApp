@@ -102,6 +102,31 @@ impl MessengerRepo {
 
     // ─── Messages ───
 
+    pub async fn store_message(
+        pool: &PgPool,
+        chat_id: Uuid,
+        sender_id: Uuid,
+        encrypted_content: &str,
+        nonce: &str,
+        message_type: &str,
+    ) -> AppResult<MessageRow> {
+        let message = sqlx::query_as::<_, MessageRow>(
+            r#"
+            INSERT INTO messages (chat_id, sender_id, encrypted_content, nonce, message_type)
+            VALUES ($1, $2, $3, $4, $5)
+            RETURNING *
+            "#,
+        )
+        .bind(chat_id)
+        .bind(sender_id)
+        .bind(encrypted_content)
+        .bind(nonce)
+        .bind(message_type)
+        .fetch_one(pool)
+        .await?;
+        Ok(message)
+    }
+
     /// Store a message with per-device ciphertexts in a single transaction.
     /// The `messages` row uses placeholder values; real ciphertexts live in
     /// `message_device_ciphertexts`.
@@ -209,21 +234,24 @@ impl MessengerRepo {
         chat_id: Uuid,
         user_id: Uuid,
         message_id: Uuid,
-    ) -> AppResult<()> {
-        sqlx::query(
+    ) -> AppResult<Option<DateTime<Utc>>> {
+        let last_read_at = sqlx::query_scalar(
             r#"
-            UPDATE chat_members
-            SET last_read_message_id = $1,
-                last_read_at = (SELECT created_at FROM messages WHERE id = $1)
-            WHERE chat_id = $2 AND user_id = $3
+            UPDATE chat_members AS member
+            SET last_read_message_id = message.id, last_read_at = message.created_at
+            FROM messages AS message
+            WHERE member.chat_id = $2 AND member.user_id = $3
+              AND message.id = $1 AND message.chat_id = member.chat_id
+              AND (member.last_read_at IS NULL OR member.last_read_at < message.created_at)
+            RETURNING member.last_read_at
             "#,
         )
         .bind(message_id)
         .bind(chat_id)
         .bind(user_id)
-        .execute(pool)
+        .fetch_optional(pool)
         .await?;
-        Ok(())
+        Ok(last_read_at)
     }
 
     pub async fn get_unread_count(pool: &PgPool, chat_id: Uuid, user_id: Uuid) -> AppResult<i64> {

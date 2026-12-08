@@ -1,3 +1,4 @@
+import twemoji from "twemoji";
 import { auth, posts, users, messenger, notifications, media, devices } from "./api.js";
 import {
   loadOrCreateIdentityKeys,
@@ -9,7 +10,6 @@ import {
   storeDeviceId,
   loadDeviceId,
   getDeviceName,
-  clearCryptoState,
   exportIdentityKey,
   importIdentityKey,
   regenerateIdentityKey,
@@ -24,7 +24,9 @@ import {
 let currentUser = null;        // Cached /me response; null when logged out
 let ws = null;                 // Active WebSocket connection (or null)
 let currentChatId = null;      // ID of the currently open chat, null on other pages
-let lastReadByChat = {};        // { chatId: { userId: messageId } } — read receipts
+let lastReadByChat = {};
+let openingChat = null;
+let plainWebChat = false;
 let notifPollTimer = null;     // setInterval handle for notification badge polling
 let pendingAttachments = [];   // Queued attachments before send: [{kind, file, thumb, objectUrl}]
 
@@ -66,6 +68,9 @@ const routes = {
 
 function navigate(page, params = {}) {
   currentChatId = null;
+  openingChat = null;
+  clearPendingAttachments();
+  if (page === "login") lastReadByChat = {};
   window.__params = params;
   const main = document.getElementById("main");
   main.innerHTML = "";
@@ -144,9 +149,8 @@ function stopNotifPolling() {
 // ─── WebSocket management ───
 
 function connectWs() {
-  // Don't open a second socket while one is already connecting or open.
-  if (ws && ws.readyState <= WebSocket.OPEN) return; // CONNECTING=0, OPEN=1
-  if (!currentDeviceId) return; // no device registered yet
+  if (!auth.isLoggedIn() || (ws && ws.readyState <= WebSocket.OPEN)) return;
+  if (!plainWebChat && !currentDeviceId) return;
 
   ws = messenger.connectWs(currentDeviceId);
 
@@ -166,7 +170,7 @@ function connectWs() {
   ws.onclose = () => {
     console.log("[WS] Disconnected");
     // Purge cached key bundles — they may be stale after a re-login or
-    // after a new device was registered. The next sendEncryptedMessage call
+    // after a new device was registered. The next sendChatMessage call
     // will re-fetch fresh bundles automatically.
     chatBundles = {};
     chatBundleTimestamps = {};
@@ -216,13 +220,13 @@ function handleWsMessage(msg) {
       // Handled inline via RequestKeyBundles WS flow — no-op here
       break;
     case "new_device_pending":
-      handleNewDevicePending(msg);
+      if (!plainWebChat) handleNewDevicePending(msg);
       break;
     case "device_approved":
-      handleDeviceApproved(msg);
+      if (!plainWebChat) handleDeviceApproved(msg);
       break;
     case "history_sync_ready":
-      handleHistorySyncReady(msg);
+      if (!plainWebChat) handleHistorySyncReady(msg);
       break;
     default:
       console.warn("[WS] Unhandled message type:", msg.type, msg);
@@ -415,7 +419,7 @@ async function handleNewMessage(msg) {
   }
 
   // Decrypt the message payload before rendering.
-  if (msg.encrypted_content && msg.encrypted_content !== "e2ee" && msg.nonce) {
+  if (msg.sender_device_id && msg.encrypted_content && msg.encrypted_content !== "e2ee" && msg.nonce) {
     // The WS frame now carries sender_identity_key so we can derive/re-derive
     // the shared session on the fly without a separate REST call.
     const inlineIdentityKey = msg.sender_identity_key || null;
@@ -464,16 +468,23 @@ async function handleNewMessage(msg) {
   }
 
   if (currentChatId === msg.chat_id) {
-    appendMessage(msg);
-    scrollMessagesDown();
-    updateReadReceipts();
-    // Auto-mark read if chat is open and message isn't mine
-    if (currentUser && msg.sender_id !== currentUser.id) {
-      sendWs({ type: "mark_read", chat_id: msg.chat_id, message_id: msg.id });
+    if (openingChat?.chatId === msg.chat_id) {
+      openingChat.received.set(msg.id, msg);
+    } else {
+      appendMessage(msg);
+      scrollMessagesDown();
+      updateReadReceipts();
+      if (currentUser && msg.sender_id !== currentUser.id) {
+        sendWs({ type: "mark_read", chat_id: msg.chat_id, message_id: msg.id });
+      }
     }
   }
 
   const chatItem = document.querySelector(`[data-chat-id="${msg.chat_id}"]`);
+  if (!chatItem && document.getElementById("chat-list")) {
+    loadChatList();
+    return;
+  }
   if (chatItem) {
     const preview = chatItem.querySelector(".chat-preview");
     if (preview) {
@@ -505,18 +516,32 @@ function handleTyping(msg) {
 }
 
 function handleMessageDeleted(msg) {
+  if (openingChat?.chatId === msg.chat_id) {
+    openingChat.deleted.add(msg.message_id);
+  }
   const el = document.querySelector(`[data-message-id="${msg.message_id}"]`);
   if (el) {
     el.classList.add("message-deleting");
     setTimeout(() => { el.remove(); updateReadReceipts(); }, 280);
   }
+  loadChatList();
+}
+
+function rememberRead(chatId, reader) {
+  if (!reader.last_read_at) return;
+  const readers = lastReadByChat[chatId] ?? (lastReadByChat[chatId] = {});
+  const time = Date.parse(reader.last_read_at);
+  if (!readers[reader.user_id] || time >= readers[reader.user_id].time) {
+    readers[reader.user_id] = { id: reader.last_read_message_id, time };
+  }
 }
 
 function handleMessagesRead(msg) {
-  const map = lastReadByChat[msg.chat_id] || (lastReadByChat[msg.chat_id] = {});
-  map[msg.user_id] = msg.last_read_message_id;
+  rememberRead(msg.chat_id, msg);
   if (currentChatId === msg.chat_id) {
     updateReadReceipts();
+  } else if (msg.user_id === currentUser?.id) {
+    loadChatList();
   }
 }
 
@@ -538,10 +563,11 @@ function updateReadReceipts() {
   const otherReaderIds = Object.keys(readers).filter((uid) => uid !== currentUser.id);
   let maxReadIndex = -1;
   for (const uid of otherReaderIds) {
-    const lastReadId = readers[uid];
-    if (!lastReadId) continue;
-    const idx = allMsgs.findIndex((el) => el.dataset.messageId === lastReadId);
-    if (idx === -1) { maxReadIndex = allMsgs.length - 1; break; }
+    const receipt = readers[uid];
+    let idx = allMsgs.findIndex((el) => el.dataset.messageId === receipt.id);
+    if (idx === -1) {
+      idx = allMsgs.findLastIndex((el) => Date.parse(el.dataset.createdAt) <= receipt.time);
+    }
     if (idx > maxReadIndex) maxReadIndex = idx;
   }
 
@@ -582,6 +608,14 @@ function updateReadReceipts() {
  * this device on the server if not already registered.
  */
 async function initializeDevice() {
+  plainWebChat = await messenger.getPlainWebChat();
+  if (plainWebChat) {
+    currentDeviceId = null;
+    currentDeviceVerified = false;
+    historyDeviceId = null;
+    return;
+  }
+
   currentDeviceVerified = false; // Will be updated based on actual server state below
   await loadOrCreateIdentityKeys();
 
@@ -1279,7 +1313,7 @@ async function renderProfile(container) {
     const actionBtn = isMe
       ? `<div style="display:flex;gap:8px">
            <button class="btn btn-sm" id="edit-profile-btn">Edit profile</button>
-           ${recoveryKeyBtn}
+           ${plainWebChat ? "" : recoveryKeyBtn}
          </div>`
       : `<button class="btn btn-sm ${profile.is_following ? "follow-btn-following" : ""}" id="follow-btn">${profile.is_following ? "Unfollow" : "Follow"}</button>`;
 
@@ -1308,7 +1342,7 @@ async function renderProfile(container) {
 
     if (isMe) {
       document.getElementById("edit-profile-btn").onclick = () => navigate("profileEdit");
-      document.getElementById("recovery-key-btn").onclick = () => showRecoveryKeyModal();
+      document.getElementById("recovery-key-btn")?.addEventListener("click", showRecoveryKeyModal);
     } else {
       document.getElementById("follow-btn").onclick = async () => {
         try {
@@ -1372,7 +1406,7 @@ async function renderProfileEdit(container) {
         </form>
       </div>
 
-      <div class="card" id="security-card">
+      <div class="card" id="security-card" ${plainWebChat ? "hidden" : ""}>
         <h3 style="margin-bottom:4px">Encryption keys</h3>
         <p style="font-size:13px;color:var(--text-secondary);margin-bottom:16px">
           Your recovery code lets you restore access to your message history on a new device.
@@ -1808,7 +1842,7 @@ async function decryptMessageList(messages) {
     const clone = { ...msg };
     if (clone._decrypted) {
       // Already-plaintext message from a history snapshot — leave as-is.
-    } else if (clone.encrypted_content && clone.encrypted_content !== "e2ee" && clone.nonce) {
+    } else if (clone.sender_device_id && clone.encrypted_content && clone.encrypted_content !== "e2ee" && clone.nonce) {
       try {
         clone.encrypted_content = await decryptMessage(
           clone.encrypted_content,
@@ -1826,10 +1860,20 @@ async function decryptMessageList(messages) {
 }
 
 /**
- * Encrypt `plaintext` for every device in the current chat and send via WS.
- * Falls back to plaintext if no key bundles are available (e.g. key server down).
+ * Send a browser chat message using the server's configured format.
  */
-async function sendEncryptedMessage(chatId, plaintext, messageType = "text") {
+async function sendChatMessage(chatId, plaintext, messageType = "text") {
+  if (plainWebChat) {
+    sendWs({
+      type: "send_message",
+      chat_id: chatId,
+      encrypted_content: plaintext,
+      nonce: `${messageType}-${Date.now()}`,
+      message_type: messageType,
+    });
+    return;
+  }
+
   let bundles = chatBundles[chatId] || [];
   const bundleAge = Date.now() - (chatBundleTimestamps[chatId] || 0);
 
@@ -1887,9 +1931,10 @@ async function loadChatList() {
     listEl.innerHTML = chats.map((chat) => {
       const name = getChatDisplayName(chat);
       const lm = chat.last_message;
-      // Show a safe placeholder; decryption happens asynchronously below.
+      // Encrypted previews are decrypted asynchronously below.
       const preview = lm
-        ? `${lm.sender_username}: ${lm.encrypted_content === "e2ee" ? "💬" : "..."}`
+        ? `${lm.sender_username}: ${lm.sender_device_id || lm.encrypted_content === "e2ee"
+          ? "💬" : extractPlainText(lm.encrypted_content)}`
         : "No messages yet";
       const active = currentChatId === chat.id ? " chat-item-active" : "";
       const unread = chat.unread_count || 0;
@@ -1912,7 +1957,7 @@ async function loadChatList() {
     // Async pass: decrypt each last_message preview in the background.
     for (const chat of chats) {
       const lm = chat.last_message;
-      if (!lm || !lm.encrypted_content || lm.encrypted_content === "e2ee" || !lm.nonce) continue;
+      if (!lm?.sender_device_id || !lm.encrypted_content || lm.encrypted_content === "e2ee" || !lm.nonce) continue;
       (async () => {
         try {
           const plaintext = await decryptMessage(
@@ -1945,6 +1990,8 @@ function getChatDisplayName(chat) {
 // Re-entrant safe: each call overwrites the previous DOM and event handlers via innerHTML.
 async function openChat(chatId) {
   currentChatId = chatId;
+  const pending = { chatId, received: new Map(), deleted: new Set() };
+  openingChat = pending;
 
   document.querySelectorAll(".chat-item").forEach((el) => {
     el.classList.toggle("chat-item-active", el.dataset.chatId === chatId);
@@ -1962,10 +2009,10 @@ async function openChat(chatId) {
     <div id="typing-indicator" class="typing-indicator"></div>
     <div id="pending-tray" class="pending-tray" style="display:none"></div>
     <form class="chat-input" id="chat-input-form">
-      <button class="attach-btn" type="button" id="attach-btn" title="Attach">📎</button>
-      <div id="chat-input" class="chat-input-field" contenteditable="true" data-placeholder="Type a message..."></div>
-      <button class="attach-btn emoji-btn" type="button" id="emoji-btn" title="Emoji"><img src="/emoji/apple/64/1f601.png" width="20" height="20" draggable="false" alt="😁"></button>
-      <button class="btn" type="submit">Send</button>
+      <button class="attach-btn" type="button" id="attach-btn" title="Attach" disabled>📎</button>
+      <div id="chat-input" class="chat-input-field" contenteditable="false" data-placeholder="Type a message..."></div>
+      <button class="attach-btn emoji-btn" type="button" id="emoji-btn" title="Emoji" disabled><img src="/emoji/apple/64/1f601.png" width="20" height="20" draggable="false" alt="😁"></button>
+      <button class="btn" type="submit" disabled>Send</button>
     </form>
     <div class="attach-menu" id="attach-menu" style="display:none">
       <button class="attach-item" id="attach-media-btn">📷 Photo / Video / GIF</button>
@@ -1975,12 +2022,16 @@ async function openChat(chatId) {
     <input type="file" id="raw-file-input" multiple style="display:none" />
   `;
 
+  const messagesEl = mainEl.querySelector("#chat-messages");
+  const isCurrent = () => openingChat === pending && messagesEl.isConnected;
   try {
     const chats = await messenger.listChats(currentDeviceId);
+    if (!isCurrent()) return;
     syncBadges(chats);
     const chat = chats.find((c) => c.id === chatId);
 
     if (chat) {
+      chat.members.forEach((member) => rememberRead(chatId, member));
       const name = getChatDisplayName(chat);
       const memberCount = chat.is_group ? ` (${chat.members.length} members)` : "";
       const other = !chat.is_group
@@ -2000,65 +2051,54 @@ async function openChat(chatId) {
       }
     }
 
-    // Cache members and fetch key bundles for all chat members.
-    // Pre-derives sessions so decryptMessageList can decrypt history without REST calls.
-    chatMembers[chatId] = chat.members;
-    await loadChatBundles(chatId, chat.members);
-
-    // Fetch live messages (dual-source merge when historyDeviceId is set)
-    let messages = await loadChatMessages(chatId);
-
-    // Also merge in any locally-stored history snapshot (device-to-device sync path)
-    const snapshot = await loadHistorySnapshot().catch(() => null);
-    if (snapshot?.chats?.[chatId]?.length) {
-      const snapshotMsgs = snapshot.chats[chatId].map((m) => ({
-        id: m.id,
-        chat_id: chatId,
-        sender_id: m.sender_id,
-        sender_device_id: m.sender_device_id || null,
-        sender_username: m.sender_username,
-        encrypted_content: m.content, // already plaintext
-        nonce: "",
-        message_type: m.message_type,
-        created_at: m.created_at,
-        _decrypted: true,
-      }));
-      // Merge: REST messages override snapshots for the same message id
-      const map = new Map();
-      for (const m of snapshotMsgs) map.set(m.id, m);
-      for (const m of messages) map.set(m.id, m); // REST wins
-      messages = Array.from(map.values()).sort(
-        (a, b) => new Date(b.created_at) - new Date(a.created_at)
-      );
+    if (!plainWebChat && chat) {
+      chatMembers[chatId] = chat.members;
+      await loadChatBundles(chatId, chat.members);
+      if (!isCurrent()) return;
     }
 
-    const messagesEl = document.getElementById("chat-messages");
+    const messages = await loadChatMessages(chatId);
+    if (!isCurrent()) return;
+    const snapshot = plainWebChat ? null : await loadHistorySnapshot().catch(() => null);
+    const history = new Map((snapshot?.chats?.[chatId] ?? []).map((message) => [message.id, {
+      ...message,
+      chat_id: chatId,
+      encrypted_content: message.content,
+    }]));
+    const decrypted = plainWebChat ? messages : await decryptMessageList(messages);
+    if (!isCurrent()) return;
+    for (const entry of decrypted.slice().reverse()) history.set(entry.id, entry);
+    for (const [id, entry] of pending.received) history.set(id, entry);
+    for (const id of pending.deleted) history.delete(id);
+    const ordered = [...history.values()].sort((first, second) =>
+      Date.parse(first.created_at) - Date.parse(second.created_at)
+    );
 
-    // Decrypt all messages before rendering
-    const decrypted = await decryptMessageList(messages);
-
-    if (decrypted.length === 0) {
+    if (ordered.length === 0) {
       messagesEl.innerHTML = `
         <div style="padding:20px;text-align:center;color:var(--text-muted)">
           No messages yet. Say hello!
         </div>
       `;
     } else {
-      const ordered = decrypted.slice().reverse();
       messagesEl.innerHTML = ordered.map((m, i) => renderMessage(m, i > 0 ? ordered[i - 1] : null)).join("");
       scrollMessagesDown();
 
-      // Mark the last message as read (if it's not mine)
+      // Reaching the end of the history also reads the messages preceding our own reply.
       const last = ordered[ordered.length - 1];
-      if (last && currentUser && last.sender_id !== currentUser.id) {
+      if (currentUser) {
         sendWs({ type: "mark_read", chat_id: chatId, message_id: last.id });
       }
       updateReadReceipts();
     }
   } catch (err) {
-    document.getElementById("chat-messages").innerHTML = `
-      <div class="error-msg" style="padding:20px">${err.message || "Failed to load messages"}</div>
-    `;
+    if (isCurrent()) {
+      messagesEl.innerHTML = '<div class="error-msg" style="padding:20px"></div>';
+      messagesEl.firstElementChild.textContent = err.message || "Failed to load messages";
+    }
+    return;
+  } finally {
+    if (openingChat === pending) openingChat = null;
   }
 
   // Media lightbox + sender profile navigation
@@ -2158,8 +2198,7 @@ async function openChat(chatId) {
         // Multiple media, or media + caption → gallery message
         await uploadAndSendGallery(mediaAtts, richText, chatId);
       } else if (richText) {
-        // Text only — encrypt for all participant devices
-        await sendEncryptedMessage(chatId, richText, "text");
+        await sendChatMessage(chatId, richText, "text");
       }
     } finally {
       if (hasAttachments && btn) { btn.disabled = false; btn.textContent = "Send"; }
@@ -2196,6 +2235,8 @@ async function openChat(chatId) {
       typingTimeout = null;
     }, 2000);
   };
+  inputEl.contentEditable = "true";
+  mainEl.querySelectorAll("#chat-input-form button").forEach((button) => { button.disabled = false; });
 }
 
 function renderMessage(msg, prevMsg = null) {
@@ -2227,7 +2268,7 @@ function renderMessage(msg, prevMsg = null) {
 
 function appendMessage(msg) {
   const messagesEl = document.getElementById("chat-messages");
-  if (!messagesEl) return;
+  if (!messagesEl || messagesEl.querySelector(`[data-message-id="${CSS.escape(msg.id)}"]`)) return;
 
   const placeholder = messagesEl.querySelector("[style*='text-align:center']");
   if (placeholder) placeholder.remove();
@@ -3368,7 +3409,7 @@ async function uploadAndSendAttachment(att, chatId) {
     if (att.kind === "media" && att.file.type.startsWith("image/")) {
       uploadFile = await compressImage(att.file);
     }
-    const results = await media.upload([uploadFile]);
+    const results = await media.upload([uploadFile], { download: att.kind === "file" });
     if (!results?.[0]) throw new Error("Upload failed");
     const { url } = results[0];
 
@@ -3376,7 +3417,7 @@ async function uploadAndSendAttachment(att, chatId) {
       ? JSON.stringify({ _type: "media", url, thumb: att.thumb, mime: att.file.type, name: att.file.name, size: uploadFile.size, w: att.w || 0, h: att.h || 0, gif_like: att.gifLike || false })
       : JSON.stringify({ _type: "file",  url, name: att.file.name, size: att.file.size, mime: att.file.type });
 
-    await sendEncryptedMessage(chatId, payload, att.kind);
+    await sendChatMessage(chatId, payload, att.kind);
   } catch (err) {
     toast(`Upload failed: ${err.message || "unknown error"}`);
   }
@@ -3402,7 +3443,7 @@ async function uploadAndSendGallery(mediaAtts, captionJson, chatId) {
       };
     }));
     const payload = JSON.stringify({ _type: "gallery", items, caption: captionJson ?? null });
-    await sendEncryptedMessage(chatId, payload, "media");
+    await sendChatMessage(chatId, payload, "media");
   } catch (err) {
     toast(`Upload failed: ${err.message || "unknown error"}`);
   }
@@ -4497,7 +4538,7 @@ if (auth.isLoggedIn()) {
     await initializeDevice();
     // Load the history device id set after a recovery-code import so that
     // message history fetches use the original device's ciphertext slot.
-    historyDeviceId = await loadHistoryDeviceId().catch(() => null);
+    if (!plainWebChat) historyDeviceId = await loadHistoryDeviceId().catch(() => null);
     connectWs();
     startNotifPolling();
   }).catch(() => navigate("login"));

@@ -1,11 +1,15 @@
 # Rust
 backend/target/
+secure-client/target/
+mls-wire/target/
 **/*.rs.bk
 
 # Node
 frontend/node_modules/
 frontend/dist/
 frontend/public/emoji/
+frontend/test-results/
+frontend/playwright-report/
 
 # Environment
 .env

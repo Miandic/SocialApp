@@ -50,13 +50,12 @@ jobs:
           cargo test --locked --release --manifest-path backend/Cargo.toml
           cargo build --locked --release --manifest-path backend/Cargo.toml
 
-      - name: Build frontend and install Chromium
+      - name: Build frontend
         working-directory: frontend
         run: |
-          npm ci
+          npm ci --no-audit --no-fund
           npm run copy-emoji
           npm run build
-          npx playwright install --with-deps chromium
 
       - name: Build images and start isolated test stack
         run: |
@@ -75,7 +74,10 @@ jobs:
         working-directory: frontend
         env:
           E2E_BASE_URL: http://127.0.0.1:8080
-        run: npm run test:e2e
+          E2E_BROWSER_CHANNEL: chrome
+        run: |
+          google-chrome --version
+          npm run test:e2e
 
       - name: Run secure client and relay tests
         env:

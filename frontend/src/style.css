@@ -12,6 +12,10 @@
   --text-muted: #888;
   --accent: #6366f1;
   --accent-hover: #818cf8;
+  --action-fill: #4f46e5;
+  --action-hover: #514bd4;
+  --action-active: #3730a3;
+  --interactive-text: #a5b4fc;
   --danger: #ef4444;
   --success: #22c55e;
   --radius: 8px;
@@ -111,6 +115,25 @@ header {
   color: var(--accent);
 }
 
+:where(.view-control) {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
 /* ─── Forms ─── */
 .form-group {
   margin-bottom: 16px;
@@ -208,6 +231,29 @@ input:focus, textarea:focus {
   font-size: 13px;
 }
 
+:is(.auth-container, .post-composer) .btn:not(.btn-outline) {
+  background: var(--action-fill);
+}
+
+:is(.auth-container, .post-composer) .btn:not(.btn-outline):hover {
+  background: var(--action-hover);
+}
+
+:is(.auth-container, .post-composer) .btn:not(.btn-outline):active {
+  background: var(--action-active);
+}
+
+:is(.view-control, .auth-container input, .auth-container .btn, .post-composer textarea, .post-composer .btn, .post-actions button):focus-visible {
+  outline: 2px solid var(--interactive-text);
+  outline-offset: 3px;
+}
+
+:is(.view-control, .btn, .post-actions button)[aria-disabled="true"],
+.post-composer .btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
 /* ─── Cards / Posts ─── */
 .card {
   background: var(--surface);
@@ -217,32 +263,142 @@ input:focus, textarea:focus {
   margin-bottom: 12px;
 }
 
+.post-composer {
+  padding: clamp(0.75rem, 3vw, 1rem);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.post-composer textarea {
+  display: block;
+  min-height: 6rem;
+  background: var(--bg);
+  font-size: 1rem;
+  resize: vertical;
+}
+
+.composer-actions {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.composer-actions .btn,
+.auth-submit {
+  min-height: 44px;
+  font-size: 0.9375rem;
+}
+
+.composer-actions .btn-outline:hover,
+.composer-actions .btn-outline:active {
+  background: var(--surface);
+  border-color: var(--interactive-text);
+  color: var(--interactive-text);
+}
+
+.post-feedback:not(:empty) {
+  margin-top: 0.5rem;
+  font-size: 0.875rem;
+}
+
+.post-feedback:not(.error-msg),
+.feed-state {
+  color: var(--text-muted);
+}
+
+#feed-list {
+  margin-top: 0.75rem;
+}
+
+.feed-state {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 0.75rem;
+  font-size: 0.875rem;
+}
+
+.feed-state p:not(:empty) {
+  padding-block: 0.5rem;
+}
+
+.feed-state .view-control,
+.auth-switch .view-control {
+  color: var(--interactive-text);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  min-height: 32px;
+}
+
+.post-card {
+  padding: 1rem 0 0.75rem;
+}
+
+.post-card + .post-card {
+  border-top: 1px solid var(--border);
+}
+
+.post-card .avatar-placeholder {
+  background: var(--action-fill);
+}
+
 .post-author {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
+  gap: 0.625rem;
+  margin-bottom: 0.625rem;
 }
 
-.post-author strong {
-  color: var(--text);
+.post-author .avatar-sm {
+  flex: none;
 }
 
-.post-author span {
+.post-byline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.5rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.post-author .user-link {
+  min-height: 24px;
+  max-width: 100%;
+  text-align: start;
+}
+
+.post-author .user-link:hover {
+  color: var(--interactive-text);
+  text-decoration: underline;
+}
+
+.post-author span,
+.post-author time {
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
+}
+
+.post-author time {
+  font-variant-numeric: tabular-nums;
 }
 
 .post-content {
-  margin-bottom: 12px;
+  margin-bottom: 0.5rem;
   line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .post-actions {
   display: flex;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
   color: var(--text-muted);
-  font-size: 14px;
+  font-size: 0.9375rem;
 }
 
 .post-actions button {
@@ -251,33 +407,45 @@ input:focus, textarea:focus {
   color: inherit;
   cursor: pointer;
   font-size: inherit;
+  min-height: 36px;
+  min-width: 36px;
+  font-variant-numeric: tabular-nums;
 }
 
-.post-actions button:hover {
-  color: var(--accent);
+.post-actions button:is(:hover, :active, [data-liked="true"]) {
+  color: var(--interactive-text);
+}
+
+.post-actions button:hover,
+.post-actions button:active {
+  text-decoration: underline;
 }
 
 /* ─── Auth pages ─── */
 .auth-container {
   max-width: 400px;
-  margin: 60px auto;
+  margin: clamp(2rem, 7vw, 4rem) auto;
 }
 
-.auth-container h2 {
-  margin-bottom: 24px;
-  text-align: center;
+.auth-container h1 {
+  margin-bottom: 1.5rem;
+  font-size: 1.875rem;
+  font-weight: 650;
+}
+
+.auth-container input {
+  font-size: 1rem;
+}
+
+.auth-submit {
+  width: 100%;
+  margin-top: 0.5rem;
 }
 
 .auth-switch {
   text-align: center;
   margin-top: 16px;
   color: var(--text-muted);
-}
-
-.auth-switch a {
-  color: var(--accent);
-  text-decoration: none;
-  cursor: pointer;
 }
 
 .error-msg {
@@ -292,14 +460,19 @@ input:focus, textarea:focus {
   gap: 16px;
 }
 
-.nav-links a {
+.nav-links .view-control {
   color: var(--text-muted);
-  text-decoration: none;
-  font-size: 14px;
+  border-bottom: 2px solid transparent;
+  font-size: 0.9375rem;
+  min-height: 36px;
 }
 
-.nav-links a:hover {
-  color: var(--accent);
+.nav-links .view-control:is(:hover, :active, [aria-current="page"]) {
+  color: var(--text);
+}
+
+.nav-links [aria-current="page"] {
+  border-bottom-color: var(--interactive-text);
 }
 
 /* ─── Chat layout ─── */
@@ -332,6 +505,15 @@ input:focus, textarea:focus {
 .chat-sidebar-header h3 {
   font-size: 16px;
   font-weight: 600;
+}
+
+.chat-status {
+  padding: 1rem;
+  color: var(--text-muted);
+}
+
+.chat-status .btn {
+  margin-top: 0.5rem;
 }
 
 .chat-list {
@@ -687,7 +869,7 @@ input:focus, textarea:focus {
   background: var(--bg);
 }
 
-.post-card .post-body {
+#feed-items .post-body {
   cursor: pointer;
 }
 
@@ -794,6 +976,15 @@ input:focus, textarea:focus {
   color: var(--accent);
 }
 
+.back-link.view-control {
+  min-height: 36px;
+  margin-bottom: 0;
+}
+
+.back-link.view-control:is(:hover, :active) {
+  color: var(--interactive-text);
+}
+
 /* ─── Toast ─── */
 .toast {
   position: fixed;
@@ -851,11 +1042,21 @@ input:focus, textarea:focus {
   display: none;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  :is(.auth-container, .post-composer) :is(input, textarea, .btn) {
+    transition: none;
+  }
+}
+
 @media (max-width: 640px) {
   #header,
   .nav-links {
     flex-wrap: wrap;
     gap: 8px;
+  }
+
+  .post-author time {
+    flex-basis: 100%;
   }
 
   .chat-layout {

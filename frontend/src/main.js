@@ -29,6 +29,9 @@ let openingChat = null;
 let plainWebChat = false;
 let notifPollTimer = null;     // setInterval handle for notification badge polling
 let pendingAttachments = [];   // Queued attachments before send: [{kind, file, thumb, objectUrl}]
+let sessionVersion = 0;
+let chatSetup = null;
+let restoreChatHistory = false;
 
 // ─── E2EE device state ───────────────────────────────────────────────────────
 let currentDeviceId = null;       // UUID registered on server for this device
@@ -66,7 +69,7 @@ const routes = {
   following: (c) => renderFollowList(c, "following"),
 };
 
-function navigate(page, params = {}) {
+function navigate(page, params = {}, { focus = false } = {}) {
   currentChatId = null;
   openingChat = null;
   clearPendingAttachments();
@@ -74,25 +77,26 @@ function navigate(page, params = {}) {
   window.__params = params;
   const main = document.getElementById("main");
   main.innerHTML = "";
-  renderHeader();
+  renderHeader(page);
   if (routes[page]) {
     routes[page](main);
+    if (focus) main.focus();
   } else {
     navigate(auth.isLoggedIn() ? "feed" : "login");
   }
 }
 
-function renderHeader() {
+function renderHeader(page) {
   const header = document.getElementById("header");
   if (auth.isLoggedIn()) {
     header.innerHTML = `
-      <div class="logo" data-page="feed" style="cursor:pointer">Diffract</div>
-      <nav class="nav-links">
-        <a data-page="feed">Feed</a>
-        <a data-page="chats">Chats</a>
-        <a data-page="notifications">Notifications<span id="notif-badge" class="notif-badge" style="display:none"></span></a>
-        <a data-page="profile">Profile</a>
-        <a id="logout-btn">Logout</a>
+      <button class="logo view-control" data-page="feed" type="button">Diffract</button>
+      <nav class="nav-links" aria-label="Main">
+        <button class="view-control" data-page="feed" type="button">Feed</button>
+        <button class="view-control" data-page="chats" type="button">Chats</button>
+        <button class="view-control" data-page="notifications" type="button">Notifications<span id="notif-badge" class="notif-badge" style="display:none"></span></button>
+        <button class="view-control" data-page="profile" type="button">Profile</button>
+        <button class="view-control" id="logout-btn" type="button">Logout</button>
       </nav>
     `;
     header.querySelector("#logout-btn").onclick = async () => {
@@ -100,21 +104,36 @@ function renderHeader() {
       disconnectWs();
       try { await auth.logout(); } catch {}
       auth.clearTokens();
-      currentUser = null;
-      currentDeviceId = null;
-      currentDeviceVerified = false;
-      chatBundles = {};
-      chatBundleTimestamps = {};
-      // Keys stay in IndexedDB — they'll be reloaded on next login
-      navigate("login");
+      clearSignedInSession();
+      navigate("login", {}, { focus: true });
     };
-    header.querySelectorAll("[data-page]").forEach((a) => {
-      a.onclick = () => navigate(a.dataset.page);
+    const activePage = { post: "feed", profileEdit: "profile", followers: "profile", following: "profile" }[page] ?? page;
+    header.querySelector(`.nav-links [data-page="${activePage}"]`)?.setAttribute("aria-current", "page");
+    header.querySelectorAll("[data-page]").forEach((button) => {
+      button.onclick = () => navigate(button.dataset.page, {}, { focus: true });
     });
     refreshNotifBadge();
   } else {
     header.innerHTML = `<div class="logo">Diffract</div>`;
   }
+}
+
+function clearSignedInSession() {
+  sessionVersion++;
+  chatSetup = null;
+  restoreChatHistory = false;
+  stopNotifPolling();
+  disconnectWs();
+  currentUser = null;
+  currentDeviceId = null;
+  currentDeviceVerified = false;
+  plainWebChat = false;
+  historyDeviceId = null;
+  chatBundles = {};
+  chatBundleTimestamps = {};
+  activeFeedRead = null;
+  pendingLikes.clear();
+  document.getElementById("device-pending-status")?.remove();
 }
 
 // ─── Notification polling ───
@@ -608,7 +627,10 @@ function updateReadReceipts() {
  * this device on the server if not already registered.
  */
 async function initializeDevice() {
-  plainWebChat = await messenger.getPlainWebChat();
+  const session = sessionVersion;
+  const plainMode = await messenger.getPlainWebChat();
+  if (session !== sessionVersion) return;
+  plainWebChat = plainMode;
   if (plainWebChat) {
     currentDeviceId = null;
     currentDeviceVerified = false;
@@ -621,11 +643,13 @@ async function initializeDevice() {
 
   // Check if we already have a device ID in IndexedDB
   const storedDeviceId = await loadDeviceId();
+  if (session !== sessionVersion) return;
 
   if (storedDeviceId) {
     // Verify the stored device still exists on the server
     try {
       const deviceList = await devices.list();
+      if (session !== sessionVersion) return;
       const found = deviceList.find((d) => d.id === storedDeviceId);
       if (found) {
         currentDeviceId = storedDeviceId;
@@ -644,6 +668,7 @@ async function initializeDevice() {
   // Register this device
   const identityKey = await getIdentityPublicKeyBase64();
   const { signedPreKey, signedPreKeySignature, oneTimePreKeys } = await generatePreKeys();
+  if (session !== sessionVersion) return;
 
   const result = await devices.register({
     device_name: getDeviceName(),
@@ -653,15 +678,36 @@ async function initializeDevice() {
     one_time_pre_keys: oneTimePreKeys,
   });
 
+  if (session !== sessionVersion) return;
   currentDeviceId = result.device_id;
   currentDeviceVerified = result.is_verified;
   await storeDeviceId(currentDeviceId);
+  if (session !== sessionVersion) return;
 
   if (!result.is_verified) {
     showDevicePendingStatus();
   } else {
     document.getElementById("device-pending-status")?.remove();
   }
+}
+
+function prepareChat() {
+  if (chatSetup) return chatSetup;
+  const session = sessionVersion;
+  chatSetup = initializeDevice().then(async () => {
+    if (session !== sessionVersion) return false;
+    if (restoreChatHistory && !plainWebChat) {
+      const historyId = await loadHistoryDeviceId().catch(() => null);
+      if (session !== sessionVersion) return false;
+      historyDeviceId = historyId;
+    }
+    connectWs();
+    return true;
+  }).catch(() => {
+    if (session === sessionVersion) chatSetup = null;
+    return false;
+  });
+  return chatSetup;
 }
 
 function showDevicePendingStatus() {
@@ -1015,179 +1061,260 @@ function syncBadges(chats) {
 function renderLogin(container) {
   container.innerHTML = `
     <div class="auth-container">
-      <h2>Login</h2>
+      <h1>Login</h1>
       <form id="login-form">
         <div class="form-group">
-          <label>Username or Email</label>
-          <input name="login" required />
+          <label for="login-name">Username or email</label>
+          <input id="login-name" name="login" autocomplete="username" autocapitalize="none" required />
         </div>
         <div class="form-group">
-          <label>Password</label>
-          <input name="password" type="password" required />
+          <label for="login-password">Password</label>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" required />
         </div>
-        <div class="error-msg" id="login-error"></div>
-        <button class="btn" type="submit" style="width:100%;margin-top:8px">Login</button>
+        <div class="error-msg" id="login-error" role="alert"></div>
+        <button class="btn auth-submit" type="submit">Login</button>
       </form>
       <div class="auth-switch">
-        No account? <a id="go-register">Register</a>
+        No account? <button class="view-control" id="go-register" type="button">Register</button>
       </div>
     </div>
   `;
 
-  document.getElementById("go-register").onclick = () => navigate("register");
-  document.getElementById("login-form").onsubmit = async (e) => {
-    e.preventDefault();
-    const form = new FormData(e.target);
-    try {
-      const data = await auth.login({
-        login: form.get("login"),
-        password: form.get("password"),
-      });
-      auth.setTokens(data.access_token, data.refresh_token);
-      currentUser = data.user;
-      await initializeDevice();
-      connectWs();
-      startNotifPolling();
-      navigate("feed");
-    } catch (err) {
-      document.getElementById("login-error").textContent =
-        err.message || "Login failed";
-    }
-  };
+  document.getElementById("go-register").onclick = () => navigate("register", {}, { focus: true });
+  bindAuthForm(container, (form) => auth.login({
+    login: form.get("login"),
+    password: form.get("password"),
+  }), "Login failed. Try again.");
 }
 
 function renderRegister(container) {
   container.innerHTML = `
     <div class="auth-container">
-      <h2>Register</h2>
+      <h1>Register</h1>
       <form id="register-form">
         <div class="form-group">
-          <label>Username</label>
-          <input name="username" required minlength="3" maxlength="30" />
+          <label for="register-username">Username</label>
+          <input id="register-username" name="username" autocomplete="username" autocapitalize="none" required minlength="3" maxlength="30" />
         </div>
         <div class="form-group">
-          <label>Email</label>
-          <input name="email" type="email" required />
+          <label for="register-email">Email</label>
+          <input id="register-email" name="email" type="email" autocomplete="email" required />
         </div>
         <div class="form-group">
-          <label>Password</label>
-          <input name="password" type="password" required minlength="8" />
+          <label for="register-password">Password</label>
+          <input id="register-password" name="password" type="password" autocomplete="new-password" required minlength="8" />
         </div>
         <div class="form-group">
-          <label>Display Name (optional)</label>
-          <input name="display_name" />
+          <label for="register-display-name">Display name (optional)</label>
+          <input id="register-display-name" name="display_name" autocomplete="nickname" />
         </div>
-        <div class="error-msg" id="register-error"></div>
-        <button class="btn" type="submit" style="width:100%;margin-top:8px">Register</button>
+        <div class="error-msg" id="register-error" role="alert"></div>
+        <button class="btn auth-submit" type="submit">Register</button>
       </form>
       <div class="auth-switch">
-        Have an account? <a id="go-login">Login</a>
+        Have an account? <button class="view-control" id="go-login" type="button">Login</button>
       </div>
     </div>
   `;
 
-  document.getElementById("go-login").onclick = () => navigate("login");
-  document.getElementById("register-form").onsubmit = async (e) => {
+  document.getElementById("go-login").onclick = () => navigate("login", {}, { focus: true });
+  bindAuthForm(container, (form) => auth.register({
+    username: form.get("username"),
+    email: form.get("email"),
+    password: form.get("password"),
+    display_name: form.get("display_name") || null,
+  }), "Registration failed. Try again.");
+}
+
+function bindAuthForm(container, submit, fallbackMessage) {
+  const form = container.querySelector("form");
+  const button = form.querySelector('button[type="submit"]');
+  const error = form.querySelector(".error-msg");
+  form.onsubmit = async (e) => {
     e.preventDefault();
-    const form = new FormData(e.target);
+    if (button.getAttribute("aria-disabled") === "true") return;
+    error.textContent = "";
+    button.setAttribute("aria-disabled", "true");
     try {
-      const data = await auth.register({
-        username: form.get("username"),
-        email: form.get("email"),
-        password: form.get("password"),
-        display_name: form.get("display_name") || null,
-      });
+      const data = await submit(new FormData(form));
+      if (!form.isConnected) return;
       auth.setTokens(data.access_token, data.refresh_token);
       currentUser = data.user;
-      await initializeDevice();
-      connectWs();
       startNotifPolling();
-      navigate("feed");
+      prepareChat();
+      navigate("feed", {}, { focus: true });
     } catch (err) {
-      document.getElementById("register-error").textContent =
-        err.message || "Registration failed";
+      error.textContent = err.message || fallbackMessage;
+    } finally {
+      button.removeAttribute("aria-disabled");
     }
   };
 }
 
 // ─── Feed ───
 
+let activeFeedRead = null;
+const pendingLikes = new Map();
+
 function renderFeed(container) {
   container.innerHTML = `
-    <div>
-      <form id="post-form" class="card">
-        <textarea name="content" rows="3" placeholder="What's on your mind?" style="margin-bottom:10px"></textarea>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
-          <label class="btn-outline btn btn-sm" style="cursor:pointer;margin:0">
-            📎 Attach
-            <input type="file" name="files" multiple accept="image/*,video/*" style="display:none" id="post-files" />
-          </label>
-          <span id="post-files-info" style="color:var(--text-muted);font-size:13px;flex:1"></span>
-          <button class="btn btn-sm" type="submit">Post</button>
-        </div>
-      </form>
-      <div id="feed-list"></div>
-    </div>
+    <form id="post-form" class="post-composer">
+      <label class="visually-hidden" for="post-content">Write a post</label>
+      <textarea id="post-content" name="content" rows="3" placeholder="What's on your mind?"></textarea>
+      <div class="composer-actions">
+        <button id="post-attach" class="btn btn-outline btn-sm" type="button" aria-describedby="post-files-info">Attach</button>
+        <input type="file" name="files" multiple accept="image/*,video/*" hidden id="post-files" />
+        <button class="btn btn-sm" type="submit">Post</button>
+      </div>
+      <p class="post-feedback" id="post-files-info" role="status"></p>
+      <p class="post-feedback" id="post-feedback" role="status"></p>
+    </form>
+    <section id="feed-list" aria-label="Posts" tabindex="-1">
+      <div class="feed-state">
+        <p id="feed-status" role="status"></p>
+        <button id="feed-retry" class="view-control" type="button" hidden>Retry</button>
+      </div>
+      <div id="feed-items"></div>
+    </section>
   `;
 
+  const form = document.getElementById("post-form");
+  const contentInput = document.getElementById("post-content");
+  const attachBtn = document.getElementById("post-attach");
   const fileInput = document.getElementById("post-files");
   const fileInfo = document.getElementById("post-files-info");
-  fileInput.onchange = () => {
+  const feedback = document.getElementById("post-feedback");
+  const submitBtn = form.querySelector('button[type="submit"]');
+  let uploadedUrls = [];
+
+  function showFeedback(message, isError = false) {
+    feedback.classList.toggle("error-msg", isError);
+    feedback.textContent = message;
+  }
+
+  function updateFileInfo() {
     const n = fileInput.files.length;
-    fileInfo.textContent = n ? `${n} file${n > 1 ? "s" : ""} selected` : "";
+    let text = n ? `${n} file${n > 1 ? "s" : ""} selected.` : "";
+    if (n && !contentInput.value.trim()) text += " Add a caption to post.";
+    if (fileInfo.textContent !== text) fileInfo.textContent = text;
+  }
+
+  attachBtn.onclick = () => fileInput.click();
+  fileInput.onchange = () => {
+    uploadedUrls = [];
+    updateFileInfo();
   };
-
-  document.getElementById("post-form").onsubmit = async (e) => {
-    e.preventDefault();
-    const content = new FormData(e.target).get("content");
-    if (!content.trim()) return;
-
-    const submitBtn = e.target.querySelector("button[type=submit]");
-    submitBtn.disabled = true;
-    try {
-      let media_urls = [];
-      if (fileInput.files.length > 0) {
-        submitBtn.textContent = "Uploading...";
-        const uploaded = await media.upload(fileInput.files);
-        media_urls = uploaded.map((u) => u.url);
-      }
-      submitBtn.textContent = "Posting...";
-      await posts.create({ content, media_urls });
-      e.target.reset();
-      fileInfo.textContent = "";
-      loadFeed();
-    } catch (err) {
-      toast(err.message || "Failed to post");
-    } finally {
-      submitBtn.disabled = false;
-      submitBtn.textContent = "Post";
+  contentInput.oninput = () => {
+    updateFileInfo();
+    if (contentInput.hasAttribute("aria-invalid") && contentInput.value.trim()) {
+      contentInput.removeAttribute("aria-invalid");
+      showFeedback("");
     }
   };
 
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (submitBtn.getAttribute("aria-disabled") === "true") return;
+    const content = contentInput.value;
+    if (!content.trim()) {
+      contentInput.setAttribute("aria-invalid", "true");
+      contentInput.setAttribute("aria-errormessage", feedback.id);
+      showFeedback(fileInput.files.length ? "Add a caption before posting." : "Write something before posting.", true);
+      contentInput.focus();
+      return;
+    }
+
+    submitBtn.setAttribute("aria-disabled", "true");
+    contentInput.readOnly = true;
+    attachBtn.disabled = true;
+    const session = sessionVersion;
+    try {
+      if (fileInput.files.length > 0 && uploadedUrls.length === 0) {
+        showFeedback("Uploading attachments…");
+        const uploaded = await media.upload(fileInput.files);
+        uploadedUrls = uploaded.map((u) => u.url);
+      }
+      if (session !== sessionVersion) return;
+      showFeedback("Publishing post…");
+      await posts.create({ content, media_urls: uploadedUrls });
+      uploadedUrls = [];
+      form.reset();
+      updateFileInfo();
+      showFeedback("Post published.");
+      if (form.isConnected) loadFeed();
+    } catch (err) {
+      showFeedback(err.message || "Couldn’t publish the post. Try again.", true);
+    } finally {
+      submitBtn.removeAttribute("aria-disabled");
+      contentInput.readOnly = false;
+      attachBtn.disabled = false;
+    }
+  };
+
+  const retry = document.getElementById("feed-retry");
+  retry.onclick = () => {
+    if (retry.getAttribute("aria-disabled") !== "true") loadFeed();
+  };
   loadFeed();
 }
 
 async function loadFeed() {
-  const list = document.getElementById("feed-list");
+  const list = document.getElementById("feed-items");
   if (!list) return;
+  const region = document.getElementById("feed-list");
+  const status = document.getElementById("feed-status");
+  const retry = document.getElementById("feed-retry");
+  const read = { likes: new Map() };
+  activeFeedRead = read;
+  const stillCurrent = () => list.isConnected && activeFeedRead === read;
+  list.setAttribute("aria-busy", "true");
+  retry.setAttribute("aria-disabled", "true");
+  status.classList.remove("error-msg");
+  status.textContent = list.childElementCount ? "Refreshing posts…" : "Loading posts…";
   try {
     const feed = await posts.feed();
-    if (feed.length === 0) {
-      list.innerHTML = `<div class="card" style="text-align:center;color:var(--text-muted)">No posts yet. Follow someone or write your first post!</div>`;
-      return;
-    }
-    list.innerHTML = feed.map(renderPostCard).join("");
+    if (!stillCurrent()) return;
+    const focused = document.activeElement;
+    const focusedCard = list.contains(focused) ? focused.closest("[data-post-id]") : null;
+    list.innerHTML = feed.map((post) => {
+      const like = read.likes.get(post.id);
+      return renderPostCard(like && like.is_liked !== post.is_liked ? { ...post, ...like } : post);
+    }).join("");
     attachPostActions(list);
-  } catch (err) {
-    list.innerHTML = `<div class="error-msg">${err.message || "Failed to load feed"}</div>`;
+    status.textContent = feed.length ? "" : "No posts yet. Write a post or follow someone to see their posts here.";
+    if (focused === retry) region.focus();
+    if (focusedCard) {
+      const card = list.querySelector(`[data-post-id="${CSS.escape(focusedCard.dataset.postId)}"]`);
+      const selector = focused.dataset.action ? `[data-action="${CSS.escape(focused.dataset.action)}"]` : ".user-link";
+      (card?.querySelector(selector) ?? region).focus({ preventScroll: true });
+    }
+    retry.hidden = true;
+  } catch {
+    if (!stillCurrent()) return;
+    status.classList.add("error-msg");
+    status.textContent = list.childElementCount ? "Couldn’t refresh posts." : "Couldn’t load posts.";
+    retry.hidden = false;
+  } finally {
+    if (stillCurrent()) {
+      retry.removeAttribute("aria-disabled");
+      list.removeAttribute("aria-busy");
+    }
+    if (activeFeedRead === read) activeFeedRead = null;
   }
 }
 
-function renderPostCard(post) {
-  const time = new Date(post.created_at).toLocaleString();
+function likeLabel(isLiked, count) {
+  return `${isLiked ? "Unlike" : "Like"} (${count})`;
+}
+
+function renderPostCard(post, { isDetail = false } = {}) {
+  const time = new Date(post.created_at).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
   const avatar = post.author.avatar_url
     ? `<img class="avatar-sm" src="${escapeAttr(post.author.avatar_url)}" alt="" />`
-    : `<div class="avatar-sm avatar-placeholder">${(post.author.username[0] || "?").toUpperCase()}</div>`;
+    : `<div class="avatar-sm avatar-placeholder" aria-hidden="true">${escapeHtml((post.author.username[0] || "?").toUpperCase())}</div>`;
   const mediaHtml = (post.media_urls || []).length
     ? `<div class="media-grid">${post.media_urls
         .map((u) => renderMediaItem(u))
@@ -1195,27 +1322,30 @@ function renderPostCard(post) {
     : "";
   const mine = currentUser && post.author.id === currentUser.id;
   const deleteBtn = mine
-    ? `<button data-action="delete" data-id="${post.id}" class="btn-link-danger">Delete</button>`
+    ? `<button type="button" data-action="delete" data-id="${post.id}" class="btn-link-danger">Delete</button>`
     : "";
+  const authorName = post.author.display_name || post.author.username;
+  const viewBtn = isDetail ? "" : `<button type="button" data-action="open" data-id="${post.id}"
+    aria-label="View post by ${escapeAttr(authorName)}">View</button>`;
   return `
-    <div class="card post-card" data-post-id="${post.id}">
+    <article class="post-card" data-post-id="${post.id}">
       <div class="post-author">
         ${avatar}
-        <div style="flex:1">
-          <strong data-user="${escapeAttr(post.author.username)}" class="user-link">${escapeHtml(post.author.display_name || post.author.username)}</strong>
-          <span>@${escapeHtml(post.author.username)} · ${time}</span>
+        <div class="post-byline">
+          <strong><button class="user-link view-control" data-user="${escapeAttr(post.author.username)}" type="button">${escapeHtml(authorName)}</button></strong>
+          <span>@${escapeHtml(post.author.username)}</span>
+          <time datetime="${escapeAttr(post.created_at)}">${escapeHtml(time)}</time>
         </div>
       </div>
       <div class="post-content post-body" data-id="${post.id}">${escapeHtml(post.content)}</div>
       ${mediaHtml}
       <div class="post-actions">
-        <button data-action="like" data-id="${post.id}">
-          ${post.is_liked ? "♥ Unlike" : "♡ Like"} (${post.like_count})
-        </button>
-        <button data-action="open" data-id="${post.id}">💬 View</button>
+        <button type="button" data-action="like" data-id="${post.id}" data-liked="${post.is_liked}">${likeLabel(post.is_liked, post.like_count)}</button>
+        ${viewBtn}
         ${deleteBtn}
       </div>
-    </div>
+      <p class="post-feedback" role="status" data-like-feedback></p>
+    </article>
   `;
 }
 
@@ -1229,39 +1359,78 @@ function renderMediaItem(url) {
 
 function attachPostActions(container) {
   container.querySelectorAll("[data-action='like']").forEach((btn) => {
+    const id = btn.dataset.id;
+    if (pendingLikes.has(id)) btn.setAttribute("aria-disabled", "true");
     btn.onclick = async (e) => {
       e.stopPropagation();
-      const id = btn.dataset.id;
-      const isLiked = btn.textContent.trim().includes("Unlike");
+      if (pendingLikes.has(id)) return;
+      const session = sessionVersion;
+      const isLiked = btn.dataset.liked === "true";
+      const liveButton = () => {
+        if (session !== sessionVersion) return null;
+        return document.querySelector(`[data-action="like"][data-id="${CSS.escape(id)}"]`);
+      };
+      btn.setAttribute("aria-disabled", "true");
+      const update = isLiked ? posts.unlike(id) : posts.like(id);
+      pendingLikes.set(id, update);
       try {
-        if (isLiked) await posts.unlike(id);
-        else await posts.like(id);
-        loadFeed();
-      } catch {}
+        const { like_count } = await update;
+        if (session !== sessionVersion) return;
+        // A feed response in flight can contain the state from before this write.
+        activeFeedRead?.likes.set(id, { like_count, is_liked: !isLiked });
+        const button = liveButton();
+        if (!button) return;
+        button.dataset.liked = String(!isLiked);
+        button.textContent = likeLabel(!isLiked, like_count);
+        const feedback = button.closest(".post-card").querySelector("[data-like-feedback]");
+        feedback.classList.remove("error-msg");
+        feedback.textContent = "";
+      } catch {
+        const feedback = liveButton()?.closest(".post-card").querySelector("[data-like-feedback]");
+        if (feedback) {
+          feedback.classList.add("error-msg");
+          feedback.textContent = isLiked ? "Couldn’t remove your like. Try again." : "Couldn’t like this post. Try again.";
+        }
+      } finally {
+        if (pendingLikes.get(id) === update) pendingLikes.delete(id);
+        liveButton()?.removeAttribute("aria-disabled");
+      }
     };
   });
   container.querySelectorAll("[data-action='delete']").forEach((btn) => {
     btn.onclick = async (e) => {
       e.stopPropagation();
+      if (btn.getAttribute("aria-disabled") === "true") return;
       if (!confirm("Delete this post?")) return;
+      btn.setAttribute("aria-disabled", "true");
       try {
         await posts.delete(btn.dataset.id);
-        loadFeed();
+        if (!btn.isConnected) return;
+        if (container.id === "post-view") {
+          navigate("feed", {}, { focus: true });
+        } else {
+          const card = btn.closest(".post-card");
+          if (card.contains(document.activeElement)) document.getElementById("feed-list").focus({ preventScroll: true });
+          card.remove();
+          loadFeed();
+        }
       } catch (err) {
         toast(err.message || "Delete failed");
+      } finally {
+        btn.removeAttribute("aria-disabled");
       }
     };
   });
-  container.querySelectorAll("[data-action='open'], .post-body").forEach((el) => {
+  container.querySelectorAll("[data-action='open'], #feed-items .post-body").forEach((el) => {
     el.onclick = (e) => {
       e.stopPropagation();
-      navigate("post", { id: el.dataset.id });
+      navigate("post", { id: el.dataset.id }, { focus: true });
     };
   });
   container.querySelectorAll(".user-link").forEach((el) => {
     el.onclick = (e) => {
       e.stopPropagation();
-      navigate("profile", { username: el.dataset.user });
+      navigate("profile", { username: el.dataset.user }, { focus: true });
     };
   });
 }
@@ -1274,20 +1443,45 @@ async function renderPost(container) {
 
   container.innerHTML = `
     <div>
-      <a class="back-link" id="back-link">← Back</a>
-      <div id="post-view"></div>
+      <button class="back-link view-control" id="back-link" type="button">← Back</button>
+      <div class="feed-state">
+        <p id="post-view-status" role="status"></p>
+        <button id="post-view-retry" class="view-control" type="button" hidden>Retry</button>
+      </div>
+      <section id="post-view" aria-label="Post" tabindex="-1"></section>
     </div>
   `;
-  document.getElementById("back-link").onclick = () => navigate("feed");
+  document.getElementById("back-link").onclick = () => navigate("feed", {}, { focus: true });
 
-  try {
-    const post = await posts.get(id);
-    const view = document.getElementById("post-view");
-    view.innerHTML = renderPostCard(post);
-    attachPostActions(view);
-  } catch (err) {
-    document.getElementById("post-view").innerHTML = `<div class="error-msg">${err.message || "Post not found"}</div>`;
+  const view = document.getElementById("post-view");
+  const status = document.getElementById("post-view-status");
+  const retry = document.getElementById("post-view-retry");
+  async function loadPost() {
+    if (retry.getAttribute("aria-disabled") === "true") return;
+    retry.setAttribute("aria-disabled", "true");
+    status.classList.remove("error-msg");
+    status.textContent = "Loading post…";
+    try {
+      await pendingLikes.get(id)?.catch(() => {});
+      const post = await posts.get(id);
+      if (!view.isConnected) return;
+      view.innerHTML = renderPostCard(post, { isDetail: true });
+      attachPostActions(view);
+      status.textContent = "";
+      if (document.activeElement === retry) view.focus();
+      retry.hidden = true;
+    } catch (err) {
+      if (!view.isConnected) return;
+      status.classList.add("error-msg");
+      status.textContent = err.error === "not_found" ? "This post is no longer available." : "Couldn’t load the post.";
+      retry.hidden = err.error === "not_found";
+      if (retry.hidden && document.activeElement === retry) document.getElementById("back-link").focus();
+    } finally {
+      retry.removeAttribute("aria-disabled");
+    }
   }
+  retry.onclick = loadPost;
+  await loadPost();
 }
 
 // ─── Profile ───
@@ -1720,15 +1914,6 @@ function renderNotifText(n) {
 //   appendMessage()    — appends a new message to the open chat (called on WS event)
 
 async function renderChats(container) {
-  if (!currentUser) {
-    try {
-      currentUser = await auth.me();
-    } catch {
-      navigate("login");
-      return;
-    }
-  }
-
   currentChatId = null;
 
   container.innerHTML = `
@@ -1736,7 +1921,7 @@ async function renderChats(container) {
       <div class="chat-sidebar">
         <div class="chat-sidebar-header">
           <h3>Chats</h3>
-          <button class="btn btn-sm" id="new-chat-btn">+ New</button>
+          <button class="btn btn-sm" id="new-chat-btn" disabled>+ New</button>
         </div>
         <div id="chat-list" class="chat-list">
           <div style="padding:16px;color:var(--text-muted);text-align:center">Loading...</div>
@@ -1750,10 +1935,39 @@ async function renderChats(container) {
     </div>
   `;
 
-  document.getElementById("new-chat-btn").onclick = showNewChatDialog;
+  const newChat = document.getElementById("new-chat-btn");
+  const list = document.getElementById("chat-list");
+  newChat.onclick = showNewChatDialog;
 
-  connectWs();
-  await loadChatList();
+  async function loadChatsWhenReady() {
+    list.innerHTML = '<p class="chat-status" role="status">Loading chats…</p>';
+    if (!currentUser) {
+      try {
+        const user = await auth.me();
+        if (!list.isConnected) return;
+        currentUser = user;
+      } catch {
+        if (list.isConnected) navigate("login");
+        return;
+      }
+    }
+    const ready = await prepareChat();
+    if (!list.isConnected) return;
+    if (!ready) {
+      list.innerHTML = `
+        <div class="chat-status">
+          <p role="status">Couldn’t finish chat setup.</p>
+          <button class="btn btn-sm btn-outline" type="button">Retry</button>
+        </div>`;
+      list.querySelector("button").onclick = loadChatsWhenReady;
+      return;
+    }
+
+    newChat.disabled = false;
+    connectWs();
+    await loadChatList();
+  }
+  await loadChatsWhenReady();
 }
 
 // ─── E2EE chat helpers ────────────────────────────────────────────────────────
@@ -2151,6 +2365,7 @@ async function openChat(chatId) {
   document.getElementById("attach-file-btn").onclick  = () => { attachMenu.style.display = "none"; fileInput.click(); };
 
   // ── Emoji picker ──
+  initFormatMenu();
   setupEmojiBtn();
 
   mediaInput.addEventListener("change", async () => {
@@ -2909,7 +3124,9 @@ function initFormatMenu() {
   const colorInput = document.createElement("input");
   colorInput.type = "color";
   colorInput.id = "custom-color-input";
-  colorInput.style.cssText = "position:fixed;opacity:0;width:0;height:0;pointer-events:none";
+  colorInput.tabIndex = -1;
+  colorInput.setAttribute("aria-label", "Custom chat text color");
+  colorInput.style.cssText = "position:fixed;opacity:0;width:0;height:0;padding:0;border:0;pointer-events:none";
   document.body.appendChild(colorInput);
 
   colorInput.addEventListener("change", () => {
@@ -4477,6 +4694,7 @@ function initEmojiPicker() {
 function setupEmojiBtn() {
   const btn = document.getElementById("emoji-btn");
   if (!btn) return;
+  initEmojiPicker();
   const hoverPopup = document.getElementById("emoji-hover-popup");
   const dock = document.getElementById("emoji-dock");
   if (!hoverPopup || !dock) return;
@@ -4519,29 +4737,26 @@ function setupEmojiBtn() {
 
 // ─── Init ───
 
-initFormatMenu();
-initEmojiPicker();
 _setupGlobalEmojiObserver();
 initMessageContextMenu();
 initLightbox();
 
 window.addEventListener("auth:logout", () => {
-  stopNotifPolling();
-  disconnectWs();
-  currentUser = null;
+  clearSignedInSession();
   navigate("login");
 });
 
 if (auth.isLoggedIn()) {
-  auth.me().then(async (user) => {
+  const session = sessionVersion;
+  restoreChatHistory = true;
+  auth.me().then((user) => {
+    if (session !== sessionVersion) return;
     currentUser = user;
-    await initializeDevice();
-    // Load the history device id set after a recovery-code import so that
-    // message history fetches use the original device's ciphertext slot.
-    if (!plainWebChat) historyDeviceId = await loadHistoryDeviceId().catch(() => null);
-    connectWs();
     startNotifPolling();
-  }).catch(() => navigate("login"));
+    prepareChat();
+  }).catch(() => {
+    if (session === sessionVersion) navigate("login");
+  });
 }
 
 navigate(auth.isLoggedIn() ? "feed" : "login");

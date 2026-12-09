@@ -6,7 +6,7 @@ use uuid::Uuid;
 use validator::Validate;
 
 use crate::errors::{AppError, AppResult};
-use crate::middleware::auth::AuthUser;
+use crate::middleware::auth::{AuthUser, OptionalAuthUser};
 use crate::modules::auth::models::UserRow;
 use crate::state::AppState;
 
@@ -30,13 +30,14 @@ pub async fn create_post(
 
 pub async fn get_post(
     State(state): State<AppState>,
+    OptionalAuthUser(viewer): OptionalAuthUser,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<PostResponse>> {
     let post = PostsRepo::find_by_id(&state.db, id)
         .await?
         .ok_or_else(|| AppError::NotFound("Post not found".into()))?;
 
-    let response = build_post_response(&state, &post, None).await?;
+    let response = build_post_response(&state, &post, viewer.map(|user| user.user_id)).await?;
     Ok(Json(response))
 }
 
@@ -57,8 +58,8 @@ pub async fn like_post(
     user: AuthUser,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<serde_json::Value>> {
-    PostsRepo::like(&state.db, user.user_id, id).await?;
-    Ok(Json(serde_json::json!({ "message": "Liked" })))
+    let like_count = PostsRepo::set_liked(&state.db, user.user_id, id, true).await?;
+    Ok(Json(serde_json::json!({ "message": "Liked", "like_count": like_count })))
 }
 
 pub async fn unlike_post(
@@ -66,8 +67,8 @@ pub async fn unlike_post(
     user: AuthUser,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<serde_json::Value>> {
-    PostsRepo::unlike(&state.db, user.user_id, id).await?;
-    Ok(Json(serde_json::json!({ "message": "Unliked" })))
+    let like_count = PostsRepo::set_liked(&state.db, user.user_id, id, false).await?;
+    Ok(Json(serde_json::json!({ "message": "Unliked", "like_count": like_count })))
 }
 
 pub async fn feed(

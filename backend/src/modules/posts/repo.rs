@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::errors::AppResult;
+use crate::errors::{AppError, AppResult};
 use super::models::PostRow;
 
 pub struct PostsRepo;
@@ -46,46 +46,47 @@ impl PostsRepo {
         Ok(result.rows_affected() > 0)
     }
 
-    pub async fn like(pool: &PgPool, user_id: Uuid, post_id: Uuid) -> AppResult<()> {
+    pub async fn set_liked(
+        pool: &PgPool,
+        user_id: Uuid,
+        post_id: Uuid,
+        liked: bool,
+    ) -> AppResult<i32> {
         let mut tx = pool.begin().await?;
 
-        sqlx::query(
-            "INSERT INTO post_likes (user_id, post_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-        )
-        .bind(user_id)
-        .bind(post_id)
-        .execute(&mut *tx)
-        .await?;
+        // Serialize changes to each post so the returned count includes committed likes.
+        let post = sqlx::query_scalar::<_, Uuid>("SELECT id FROM posts WHERE id = $1 FOR NO KEY UPDATE")
+            .bind(post_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if post.is_none() {
+            return if liked {
+                Err(AppError::NotFound("Post not found".into()))
+            } else {
+                Ok(0)
+            };
+        }
 
-        sqlx::query(
-            "UPDATE posts SET like_count = (SELECT COUNT(*) FROM post_likes WHERE post_id = $1) WHERE id = $1",
-        )
-        .bind(post_id)
-        .execute(&mut *tx)
-        .await?;
-
-        tx.commit().await?;
-        Ok(())
-    }
-
-    pub async fn unlike(pool: &PgPool, user_id: Uuid, post_id: Uuid) -> AppResult<()> {
-        let mut tx = pool.begin().await?;
-
-        sqlx::query("DELETE FROM post_likes WHERE user_id = $1 AND post_id = $2")
+        let change = if liked {
+            "INSERT INTO post_likes (user_id, post_id) VALUES ($1, $2) ON CONFLICT DO NOTHING"
+        } else {
+            "DELETE FROM post_likes WHERE user_id = $1 AND post_id = $2"
+        };
+        sqlx::query(change)
             .bind(user_id)
             .bind(post_id)
             .execute(&mut *tx)
             .await?;
 
-        sqlx::query(
-            "UPDATE posts SET like_count = (SELECT COUNT(*) FROM post_likes WHERE post_id = $1) WHERE id = $1",
+        let count = sqlx::query_scalar(
+            "UPDATE posts SET like_count = (SELECT COUNT(*) FROM post_likes WHERE post_id = $1) WHERE id = $1 RETURNING like_count",
         )
         .bind(post_id)
-        .execute(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
 
         tx.commit().await?;
-        Ok(())
+        Ok(count)
     }
 
     pub async fn is_liked(pool: &PgPool, user_id: Uuid, post_id: Uuid) -> AppResult<bool> {

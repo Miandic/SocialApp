@@ -88,18 +88,6 @@ impl From<&UserRow> for UserInfo {
     }
 }
 
-// ─── Refresh token row ───
-
-#[allow(dead_code)] // fields needed for full row deserialization; validation happens via SQL WHERE
-#[derive(Debug, sqlx::FromRow)]
-pub struct RefreshTokenRow {
-    pub id: Uuid,
-    pub user_id: Uuid,
-    pub token_hash: String,
-    pub expires_at: DateTime<Utc>,
-    pub created_at: DateTime<Utc>,
-}
-
 use std::sync::LazyLock;
 use regex::Regex;
 

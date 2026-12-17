@@ -20,11 +20,10 @@ pub struct DeviceCiphertext {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WsClientMessage {
-    /// Send an E2EE message. Includes one ciphertext entry per recipient device
-    /// (and the sender's own devices) so each device receives its own decryptable copy.
     SendMessage {
         chat_id: Uuid,
-        device_ciphertexts: Vec<DeviceCiphertext>,
+        #[serde(flatten)]
+        payload: MessagePayload,
         message_type: Option<String>,
     },
     /// Mark messages as read up to this message.
@@ -47,6 +46,18 @@ pub enum WsClientMessage {
     },
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum MessagePayload {
+    PerDevice {
+        device_ciphertexts: Vec<DeviceCiphertext>,
+    },
+    Plain {
+        encrypted_content: String,
+        nonce: String,
+    },
+}
+
 /// Server → Client
 #[derive(Debug, Serialize, Clone)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -56,12 +67,14 @@ pub enum WsServerMessage {
         id: Uuid,
         chat_id: Uuid,
         sender_id: Uuid,
-        sender_device_id: Uuid,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sender_device_id: Option<Uuid>,
         sender_username: String,
         /// Base64-encoded X25519 identity public key of the sending device.
         /// Recipients use this to derive (or re-derive) the shared session key
         /// without an extra round-trip to the REST API.
-        sender_identity_key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sender_identity_key: Option<String>,
         encrypted_content: String,
         nonce: String,
         message_type: String,
@@ -78,6 +91,7 @@ pub enum WsServerMessage {
         chat_id: Uuid,
         user_id: Uuid,
         last_read_message_id: Uuid,
+        last_read_at: DateTime<Utc>,
     },
     /// Key bundles for all devices of the requested user.
     KeyBundles {
@@ -136,6 +150,8 @@ pub struct ChatMember {
     pub display_name: Option<String>,
     pub avatar_url: Option<String>,
     pub role: String,
+    pub last_read_message_id: Option<Uuid>,
+    pub last_read_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Serialize, Clone)]

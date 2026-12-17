@@ -43,6 +43,14 @@ pub async fn logout(
     Ok(Json(serde_json::json!({ "message": "Logged out" })))
 }
 
+pub async fn logout_session(
+    State(state): State<AppState>,
+    Json(req): Json<RefreshRequest>,
+) -> AppResult<Json<serde_json::Value>> {
+    AuthService::logout_session(&state.db, req).await?;
+    Ok(Json(serde_json::json!({ "message": "Logged out" })))
+}
+
 pub async fn me(
     State(state): State<AppState>,
     user: AuthUser,

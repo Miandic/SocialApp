@@ -1,8 +1,8 @@
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
 
 use crate::errors::{AppError, AppResult};
-use super::models::{UserRow, RefreshTokenRow};
+use super::models::UserRow;
 
 pub struct AuthRepo;
 
@@ -49,17 +49,17 @@ impl AuthRepo {
         Ok(user)
     }
 
-    pub async fn find_by_id(pool: &PgPool, id: Uuid) -> AppResult<Option<UserRow>> {
+    pub async fn find_by_id<'a>(executor: impl PgExecutor<'a>, id: Uuid) -> AppResult<Option<UserRow>> {
         let user = sqlx::query_as::<_, UserRow>("SELECT * FROM users WHERE id = $1")
             .bind(id)
-            .fetch_optional(pool)
+            .fetch_optional(executor)
             .await?;
 
         Ok(user)
     }
 
-    pub async fn store_refresh_token(
-        pool: &PgPool,
+    pub async fn store_refresh_token<'a>(
+        executor: impl PgExecutor<'a>,
         user_id: Uuid,
         token_hash: &str,
         expires_at: chrono::DateTime<chrono::Utc>,
@@ -73,24 +73,24 @@ impl AuthRepo {
         .bind(user_id)
         .bind(token_hash)
         .bind(expires_at)
-        .execute(pool)
+        .execute(executor)
         .await?;
 
         Ok(())
     }
 
-    pub async fn find_refresh_token(
-        pool: &PgPool,
+    pub async fn consume_refresh_token(
+        connection: &mut PgConnection,
         token_hash: &str,
-    ) -> AppResult<Option<RefreshTokenRow>> {
-        let row = sqlx::query_as::<_, RefreshTokenRow>(
-            "SELECT * FROM refresh_tokens WHERE token_hash = $1 AND expires_at > NOW()",
+    ) -> AppResult<Option<Uuid>> {
+        let user_id = sqlx::query_scalar(
+            "DELETE FROM refresh_tokens WHERE token_hash = $1 AND expires_at > NOW() RETURNING user_id",
         )
         .bind(token_hash)
-        .fetch_optional(pool)
+        .fetch_optional(connection)
         .await?;
 
-        Ok(row)
+        Ok(user_id)
     }
 
     pub async fn delete_refresh_token(pool: &PgPool, token_hash: &str) -> AppResult<()> {

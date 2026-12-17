@@ -84,7 +84,7 @@ test("the formatting toolbar can clear styles and preserves styled text after re
   const styled = body.locator("code.text-mono");
   await expect(body.locator("strong")).toHaveCSS("font-weight", "700");
   await expect(body.locator("s")).toHaveCSS("text-decoration-line", "line-through");
-  await expect(body.locator('[style*="text-decoration:underline"]')).toHaveCSS("text-decoration-line", "underline");
+  await expect(body.locator("u")).toHaveCSS("text-decoration-line", "underline");
   await expect(styled).toHaveCSS("color", swatchColor);
   await expect.poll(async () => {
     const normal = await body.evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
@@ -137,7 +137,9 @@ test("emoji picker search and shortcode produce rendered emoji on the other devi
   const { sender, viewer } = await openPair(app);
   await sender.getByTitle("Emoji", { exact: true }).click();
   const dock = sender.locator("#emoji-dock");
-  await expect(dock).toBeVisible();
+  await expect(dock).toBeInViewport({ ratio: 1 });
+  await dock.locator("#emoji-search").fill("©️");
+  await expectLoadedImage(dock.locator('[data-emoji="©️"] img'), 64);
   await dock.locator("#emoji-search").fill("grinning");
   const choice = dock.locator('[data-emoji="😀"]');
   await expect(choice).toBeVisible();
@@ -238,9 +240,12 @@ test("a silent clip plays in the chat and opens with video controls", async ({ a
   await expect(player).toBeVisible();
   await expect(player).toHaveJSProperty("controls", true);
   await expect(player).toHaveJSProperty("videoWidth", 64);
+  // The dialog unmounts on close. Check the original video even after removal.
+  const video = await player.evaluateHandle(element => element);
   await viewer.keyboard.press("Escape");
   await expect(viewer.locator("#lightbox")).toBeHidden();
-  await expect(player).toHaveJSProperty("paused", true);
+  await expect.poll(() => video.evaluate(element => element.paused)).toBe(true);
+  await video.dispose();
 });
 
 test("video with sound stays a preview until the viewer opens the player", async ({ app }) => {

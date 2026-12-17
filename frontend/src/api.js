@@ -2,47 +2,60 @@
 
 const BASE = "/api";
 let refreshing = null;
+let session = 0;
 
 function getToken() {
   return localStorage.getItem("access_token");
 }
 
-function setTokens(access, refresh) {
+function writeTokens(access, refresh) {
   localStorage.setItem("access_token", access);
   localStorage.setItem("refresh_token", refresh);
 }
 
 function clearTokens() {
+  session++;
   localStorage.removeItem("access_token");
   localStorage.removeItem("refresh_token");
 }
 
 async function request(method, path, body = null) {
-  const headers = { "Content-Type": "application/json" };
-  const token = getToken();
-  if (token) headers["Authorization"] = `Bearer ${token}`;
+  const started = session;
+  const multipart = body instanceof FormData;
+  const payload = multipart || body === null ? body : JSON.stringify(body);
 
-  const opts = { method, headers };
-  if (body) opts.body = JSON.stringify(body);
-
-  const res = await fetch(`${BASE}${path}`, opts);
-
-  if (res.status === 401 && token) {
-    // Try refresh
-    const refreshed = await tryRefresh();
-    if (refreshed) {
-      headers["Authorization"] = `Bearer ${getToken()}`;
-      const retry = await fetch(`${BASE}${path}`, { ...opts, headers });
-      if (!retry.ok) throw await retry.json();
-      return retry.json();
-    }
-    clearTokens();
-    window.dispatchEvent(new Event("auth:logout"));
-    throw { error: "unauthorized", message: "Session expired" };
+  function send(token) {
+    const headers = multipart ? {} : { "Content-Type": "application/json" };
+    if (token) headers.Authorization = "Bearer " + token;
+    return fetch(BASE + path, { method, headers, body: payload });
   }
 
-  if (!res.ok) throw await res.json();
-  return res.json();
+  function checkSession() {
+    if (started !== session) throw new DOMException("Session changed", "AbortError");
+  }
+
+  const token = getToken();
+  let response = await send(token);
+  checkSession();
+  if (response.status === 401 && token) {
+    // A concurrent request may have already rotated this access token.
+    const renewed = token !== getToken() || (await tryRefresh());
+    checkSession();
+    if (!renewed) {
+      clearTokens();
+      window.dispatchEvent(new Event("auth:logout"));
+      throw new Error("Session expired");
+    }
+    response = await send(getToken());
+  }
+
+  // Device approval, revocation and history sync can return empty 201/204 responses.
+  const text = await response.text();
+  checkSession();
+  const data =
+    text && response.headers.get("content-type")?.includes("application/json") ? JSON.parse(text) : null;
+  if (!response.ok) throw new Error(data?.message || response.statusText || "Request failed");
+  return data;
 }
 
 function tryRefresh() {
@@ -67,7 +80,7 @@ async function refreshTokens(refreshToken) {
     if (!res.ok) return false;
     const data = await res.json();
     if (localStorage.getItem("refresh_token") !== refreshToken) return false;
-    setTokens(data.access_token, data.refresh_token);
+    writeTokens(data.access_token, data.refresh_token);
     return true;
   } catch {
     return false;
@@ -88,7 +101,10 @@ export const auth = {
   /** Verify the current user's password server-side.
    *  Resolves on success; throws on wrong password or network error. */
   verifyPassword: (password) => request("POST", "/auth/verify-password", { password }),
-  setTokens,
+  setTokens(access, refresh) {
+    session++;
+    writeTokens(access, refresh);
+  },
   clearTokens,
   getToken,
   isLoggedIn: () => !!getToken(),
@@ -146,38 +162,17 @@ export const messenger = {
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const query = new URLSearchParams({ token });
     if (deviceId) query.set("device_id", deviceId);
-    const ws = new WebSocket(
-      `${protocol}//${location.host}/api/messenger/ws?${query}`
-    );
+    const ws = new WebSocket(`${protocol}//${location.host}/api/messenger/ws?${query}`);
     return ws;
   },
 };
 
 // ─── Media ───
 export const media = {
-  upload: async (files, { download = false } = {}) => {
+  upload(files, { download = false } = {}) {
     const form = new FormData();
-    for (const f of files) form.append("files", f);
-    const token = getToken();
-    const headers = {};
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-
-    const url = `${BASE}/media/upload${download ? "?download=true" : ""}`;
-    const doFetch = () => fetch(url, { method: "POST", headers, body: form });
-
-    let res = await doFetch();
-    if (res.status === 401) {
-      const refreshed = await tryRefresh();
-      if (!refreshed) {
-        clearTokens();
-        window.dispatchEvent(new Event("auth:logout"));
-        throw { error: "unauthorized", message: "Session expired" };
-      }
-      headers["Authorization"] = `Bearer ${getToken()}`;
-      res = await doFetch();
-    }
-    if (!res.ok) throw await res.json();
-    return res.json(); // [{url, key}]
+    for (const file of files) form.append("files", file);
+    return request("POST", "/media/upload" + (download ? "?download=true" : ""), form);
   },
 };
 

@@ -30,7 +30,7 @@
 | Домен | diffract.ru |
 | Стадия | MVP в разработке |
 | Бэкенд | Rust, Axum 0.8, модульный монолит |
-| Фронтенд | Vanilla JS + Vite (временный, под замену) |
+| Фронтенд | React 19, JavaScript (JSX), Vite |
 | БД | PostgreSQL 16 |
 | Кеш / PubSub | Redis 7, подключение при старте. Модули пока не используют Redis |
 | Хранилище медиа | Локально MinIO, на стенде S3-совместимый сервис `object-store` |
@@ -95,7 +95,7 @@
 
 #### 1. Сообщения в обычном чате в тестовой конфигурации
 
-[Веб-клиент](../frontend/src/main.js) запрашивает `GET /api/messenger/mode`. По умолчанию `PLAIN_WEB_CHAT=false`. Функция `sendChatMessage()` шифрует текст отдельно для устройств, сервер сохраняет эти копии в `message_device_ciphertexts`.
+[Веб-клиент](../frontend/src/devices/device.js) запрашивает `GET /api/messenger/mode`. По умолчанию `PLAIN_WEB_CHAT=false`. При [отправке](../frontend/src/chat/messages.js) клиент шифрует текст отдельно для устройств, сервер сохраняет эти копии в `message_device_ciphertexts`.
 
 При `PLAIN_WEB_CHAT=true` клиент передаёт открытый текст в поле `encrypted_content`. Этот режим нужен для части браузерных тестов. Смена режима не преобразует старую историю.
 
@@ -567,7 +567,7 @@ secure-client → POST /api/e2e/v1/groups/{group}/events
 
 ```
 frontend/
-├── package.json              # Vite, Playwright, twemoji и emoji-datasource-apple
+├── package.json              # React, Vite, Playwright и emoji-datasource-apple
 ├── package-lock.json         # версии для npm ci
 ├── vite.config.js            # прокси HTTP и WebSocket
 ├── playwright.config.js      # настройки браузерных тестов
@@ -575,7 +575,15 @@ frontend/
 ├── tests/e2e/                # сценарии Playwright и тестовые видео
 ├── index.html                # точка входа приложения
 └── src/
-    ├── main.js               # навигация, экраны, состояние приложения и WebSocket
+    ├── main.jsx              # точка входа React
+    ├── App.jsx               # навигация, сессия, шапка и опрос уведомлений
+    ├── auth/                 # вход и регистрация
+    ├── social/               # лента, посты, профили, подписки и уведомления
+    ├── devices/              # регистрация, подтверждение и восстановление ключей
+    ├── chat/                 # диалоги, история, обмен сообщениями и WebSocket
+    │   ├── composer/         # поле ввода, выделение, форматирование и эмодзи
+    │   └── content/          # разбор сообщений, текстовые эффекты и вложения
+    ├── shared/               # общие компоненты и хуки
     ├── api.js                # HTTP-клиент, JWT и подключение к WebSocket
     ├── crypto.js             # ключи устройств, шифрование и IndexedDB
     └── style.css             # стили
@@ -605,41 +613,20 @@ notifications — list, markRead, markAllRead, unreadCount
 
 Хранит ключи и данные веб-устройства в IndexedDB (`diffract-crypto`). Для шифрования сообщений использует X25519, HKDF и AES-GCM. Нативный клиент хранит ключи и историю отдельно.
 
-### `main.js`
+### `main.jsx` и `App.jsx`
 
-Организован как минимальный SPA без фреймворка:
+[main.jsx](../frontend/src/main.jsx) монтирует React в `#app`. [App.jsx](../frontend/src/App.jsx) восстанавливает сессию через `auth.me()` и выбирает страницу из `pages`. Навигация хранится в памяти. При смене страницы React создаёт новый экземпляр экрана. Компонент `Workspace` остаётся смонтированным до конца сессии, поэтому навигация сохраняет подключение чата.
 
-**Глобальное состояние:**
-```js
-let currentUser = null;   // кешированный результат /auth/me
-let ws = null;            // текущее WS-соединение
-let currentChatId = null; // открытый чат
-```
-
-Функция `navigate()` выбирает обработчик из таблицы `routes` и передаёт ему контейнер страницы.
-
-**WS-менеджмент:** `connectWs()` / `disconnectWs()` / `sendWs()`. После дисконнекта — автоматический реконнект через 3 секунды (пока пользователь залогинен).
-
-**Страницы:**
-| Функция | Что рендерит |
+| Модуль | Ответственность |
 |---|---|
-| `renderLogin()` | Форма входа |
-| `renderRegister()` | Форма регистрации |
-| `renderFeed()`, `renderPost()` | Публикация с вложениями, лента, отдельный пост, лайки |
-| `renderProfile()`, `renderProfileEdit()` | Просмотр профиля, редактирование своих данных и аватара |
-| `renderFollowList()`, `renderNotifications()` | Списки подписок, подписчиков и уведомлений |
-| `renderChats()` | Список чатов и окно переписки |
+| [AuthForm](../frontend/src/auth/AuthForm.jsx) | Вход и регистрация |
+| [Posts](../frontend/src/social/Posts.jsx) | Создание поста, повтор отправки без повторной загрузки файлов, просмотр ленты и отдельного поста |
+| [Profile](../frontend/src/social/Profile.jsx), [Notifications](../frontend/src/social/Notifications.jsx) | Профиль, аватар, подписки и уведомления |
+| [DeviceBanners](../frontend/src/devices/DeviceBanners.jsx), [Recovery](../frontend/src/devices/Recovery.jsx) | Подтверждение устройств, перенос истории и управление ключами |
+| [Chats](../frontend/src/chat/Chats.jsx), [Conversation](../frontend/src/chat/Conversation.jsx) | Список диалогов, открытая переписка, индикаторы прочтения и набора |
+| [useConnection](../frontend/src/chat/useConnection.js), [connection](../frontend/src/chat/connection.js) | Инициализация устройства, WebSocket, повторное подключение через 3 секунды, подписки на события |
+| [useHistory](../frontend/src/chat/useHistory.js), [messages](../frontend/src/chat/messages.js) | Загрузка и расшифровка истории, объединение с новыми сообщениями и удалениями во время загрузки |
 
-**Чат-функции:**
-| Функция | Назначение |
-|---|---|
-| `loadChatList()` | Загружает и рендерит список чатов в сайдбаре |
-| `openChat(chatId)` | Открывает чат: загружает историю, вешает обработчики отправки и typing |
-| `renderMessage(msg)` | HTML одного сообщения (своё/чужое по `sender_id === currentUser.id`) |
-| `appendMessage(msg)` | Добавляет сообщение в конец при получении через WS |
-| `showNewChatDialog()` | Создание DM или группы с названием и списком участников |
-| `sendChatMessage()` | Выбирает формат сообщения согласно режиму сервера |
-| `handleWsMessage(msg)` | Диспетчер входящих WS-сообщений по полю `type` |
 
 ### `style.css`
 
@@ -669,43 +656,24 @@ CSS-переменные в `:root`:
 
 ## 10. Frontend — паттерны
 
-### Шаблон страницы
+### Страницы и состояние
 
-```js
-function renderMyPage(container) {
-  container.innerHTML = `...HTML...`;
+Для нового экрана добавьте React-компонент в каталог соответствующего раздела и зарегистрируйте его в `pages` в [App.jsx](../frontend/src/App.jsx). Данные пользователя, навигация, уведомления и подключение чата доступны через `useSession()`. Состояние формы или открытого меню храните в самом компоненте.
 
-  // Навешиваем обработчики после рендера
-  document.getElementById("my-btn").onclick = async () => {
-    try {
-      const data = await someApiCall();
-      // обновить UI
-    } catch (err) {
-      document.getElementById("error").textContent = err.message || "Error";
-    }
-  };
-}
-```
+### Запросы к API
 
-### Шаблон API-вызова
+В [shared/hooks.js](../frontend/src/shared/hooks.js) хук `useResource` загружает данные по ключу и игнорирует запоздалый ответ после смены экрана. Передавайте ему стабильную функцию, например `useResource(users.profile, username)`. Для действий по кнопке `useTask` отслеживает занятость и ошибку, блокируя повторный запуск.
 
-```js
-try {
-  const result = await api.someMethod(payload);
-  // успех
-} catch (err) {
-  // err — это объект { error: string, message: string } от бэкенда
-  showError(err.message || "Something went wrong");
-}
-```
+### Отправка и отображение сообщений
 
-### Шаблон отправки WS-сообщения
+1. [Composer](../frontend/src/chat/composer/Composer.jsx) управляет черновиком. [editor.js](../frontend/src/chat/composer/editor.js) работает с выделением внутри `contenteditable` и сериализует текст и стили в массив фрагментов `{ t, s }`.
+2. [sendDraft](../frontend/src/chat/content/attachments.js) загружает вложения и передаёт текст, файл, медиа или галерею в `client.publish`. Режим выбирается при регистрации устройства. При отсутствии ключей в зашифрованном режиме отправка останавливается.
+3. [parseContent](../frontend/src/chat/content/parse.js) разбирает полученные данные. [MessageContent](../frontend/src/chat/content/MessageContent.jsx) отображает их через JSX. Неизвестный формат выводится как обычный текст.
 
-Передавайте текст в `sendChatMessage(chatId, plaintext, messageType)`. Функция выбирает формат по ответу `/api/messenger/mode` и передаёт результат в `sendWs()`. Если в зашифрованном режиме нет ключей устройств, отправка останавливается.
+### Работа с DOM
 
-### Экранирование HTML
+Обычные сообщения и посты передаются React как текст. Содержимым поля ввода управляет браузер. Не вставляйте полученные строки как HTML. Проект будущей среды исполнения пользовательского кода описан в [PLUGINS.md](PLUGINS.md).
 
-Для текстового содержимого используйте `textContent` или `escapeHtml()`, для значений HTML-атрибутов — `escapeAttr()`. Обе функции определены в [main.js](../frontend/src/main.js).
 
 ---
 
@@ -1064,13 +1032,14 @@ npm run dev
 | Основные сценарии | `PLAIN_WEB_CHAT=true` | `npm run test:e2e` |
 | Шифрование веб-чата | `PLAIN_WEB_CHAT=false` | `E2E_ENCRYPTED_WEB_CHAT=true npm run test:e2e -- encrypted-chat.spec.js` |
 
-Для второго прогона в PowerShell задайте `$env:E2E_ENCRYPTED_WEB_CHAT = "true"` и выполните `npm run test:e2e -- encrypted-chat.spec.js`. Без этого флага тест шифрования пропускается.
+Для второго прогона в PowerShell задайте `$env:E2E_ENCRYPTED_WEB_CHAT = "true"` и выполните `npm run test:e2e -- encrypted-chat.spec.js`. Без этого флага тесты шифрования пропускаются.
 
 Playwright сам запускает Vite на `127.0.0.1:4175` и копирует ресурсы эмодзи. По умолчанию Vite использует API на `127.0.0.1:3000`. Для другого адреса задать `DIFFRACT_API_ORIGIN`. При использовании уже запущенного фронтенда задать `E2E_BASE_URL` и заранее подготовить на нём ресурсы эмодзи. Установленный Chrome или Edge можно выбрать через `E2E_BROWSER_CHANNEL=chrome` или `E2E_BROWSER_CHANNEL=msedge`.
 
 | Сценарий | Что проверяется |
 |---|---|
 | Шифрование веб-чата | Получатель читает сообщение после перезагрузки. Запрос истории без `device_id` возвращает маркер `e2ee`. |
+| Устройства и ключи | Подтверждение второго устройства, перенос зашифрованной истории и проверка пароля при экспорте ключа восстановления. |
 | Личный чат и история | Создание одного чата на пару, доставка многострочного текста, история по страницам, непрочитанные и прочитанные сообщения, индикатор набора, копирование и удаление. |
 | Групповой чат | Валидация имени и состава, чипы участников, доставка группе, история после перезагрузки и отсутствие чата у постороннего аккаунта. |
 | Аккаунт и устройства | Регистрация, вход, выход, продление сессии, смена аккаунта, доставка в независимые браузерные профили и синхронизация после повторного входа. |

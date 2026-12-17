@@ -223,6 +223,25 @@ test("live messages and switching chats are safe while an older history response
   await expect(messages(page).locator(".message-text")).toHaveText(["Only the second chat contains this"]);
 });
 
+test("returning to chats reuses the socket and cleans up the previous editor", async ({ app }) => {
+  const [owner, peer] = await Promise.all([app.createAccount("editor"), app.createAccount("compose")]);
+  const page = await app.newPage(owner);
+  const sockets = [];
+  page.on("websocket", socket => sockets.push(socket));
+  await createDirectChat(page, peer);
+  await composer(page).fill("An unsent draft");
+  await page.getByTitle("Emoji", { exact: true }).click();
+  await expect(page.locator("#emoji-dock")).toBeVisible();
+  await page.getByRole("button", { name: "Feed", exact: true }).click();
+  await expect(page.locator("#emoji-dock")).toHaveCount(0);
+  await showChats(page);
+  await openChat(page, peer.username);
+  await expect(composer(page)).toBeEmpty();
+  await sendText(page, "Still connected");
+  await expect(messages(page)).toHaveCount(1);
+  expect(sockets.filter(socket => socket.url().includes("/api/messenger/ws"))).toHaveLength(0);
+});
+
 test("history pagination returns earlier messages without overlap", async ({ app }) => {
   const [owner, peer] = await Promise.all([app.createAccount("pages"), app.createAccount("paginate")]);
   const page = await app.newPage(owner);

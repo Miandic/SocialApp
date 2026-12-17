@@ -181,11 +181,16 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    html["index.html"] --> main["main.js<br/>навигация, экраны и состояние"]
-    html --> css["style.css"]
-    main --> api["api.js<br/>REST, JWT и WebSocket"]
-    main --> crypto["crypto.js<br/>ключи веб-устройств"]
-    main --> emoji["Эмодзи<br/>npm run copy-emoji"]
+    html["index.html"] --> main["main.jsx"]
+    main --> css["style.css"]
+    main --> app["App.jsx<br/>сессия и навигация"]
+    app --> pages["Вход, лента, профиль и уведомления"]
+    app --> chat["Чат и устройства"]
+    pages --> api["api.js<br/>REST, JWT и WebSocket"]
+    chat --> api
+    chat --> crypto["crypto.js<br/>ключи веб-устройств"]
+    chat --> composer["Composer и MessageContent"]
+    composer --> emoji["Эмодзи<br/>npm run copy-emoji"]
     api --> tokens["localStorage<br/>access_token и refresh_token"]
     api --> rest["HTTP fetch /api"]
     api --> ws["WebSocket<br/>/api/messenger/ws"]
@@ -195,14 +200,14 @@ flowchart TB
     ws --> backend
 ```
 
-Фронтенд — одностраничное приложение без отдельного UI-фреймворка. `main.js` совмещает навигацию, состояние приложения и рендеринг экранов. `api.js` централизует REST-вызовы и автоматический refresh JWT. `crypto.js` хранит приватные ключи и сессионные ключи в IndexedDB браузера.
+[App.jsx](../frontend/src/App.jsx) управляет сессией и навигацией между экранами React. [useConnection](../frontend/src/chat/useConnection.js) связывает жизненный цикл WebSocket с активной сессией. `api.js` централизует REST-вызовы и обновление JWT. `crypto.js` хранит приватные и сессионные ключи в IndexedDB браузера.
 
 ## 6. Сценарий аутентификации
 
 ```mermaid
 sequenceDiagram
     actor U as Пользователь
-    participant UI as main.js и api.js
+    participant UI as App.jsx и api.js
     participant API as Axum / Auth
     participant S as AuthService
     participant DB as PostgreSQL
@@ -318,7 +323,7 @@ sequenceDiagram
     B->>S3: Получить файл по URL
 ```
 
-Лимит тела multipart-запроса — 200 МиБ. [Веб-клиент](../frontend/src/main.js) загружает файлы до публикации и при повторной попытке может использовать уже полученные URL. Локально браузер читает файлы напрямую из MinIO, на стенде — через Caddy.
+Лимит тела multipart-запроса — 200 МиБ. [Веб-клиент](../frontend/src/social/Posts.jsx) загружает файлы до публикации и при повторной попытке может использовать уже полученные URL. Локально браузер читает файлы напрямую из MinIO, на стенде — через Caddy.
 
 **Веб-чат** загружает вложения в тот же публичный бакет. Шифрование сообщения защищает переданную ссылку, сами байты загружаются без сквозного шифрования.
 

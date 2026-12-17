@@ -4,6 +4,47 @@ import {
 
 test.skip(process.env.E2E_ENCRYPTED_WEB_CHAT !== "true", "requires encrypted web chat");
 
+test("a verified device approves a second device and transfers its encrypted history", async ({ app }) => {
+  const [owner, peer] = await Promise.all([app.createAccount("sync"), app.createAccount("sync_peer")]);
+  const first = await app.newPage(owner);
+  const friend = await app.newPage(peer);
+  await createDirectChat(first, peer);
+  await sendText(first, "Before the new device joined");
+
+  const second = await app.newPage(owner);
+  await expect(second.locator("#device-pending-status")).toBeVisible();
+  await first.locator("#approve-send-history-btn").click();
+  await expect(second.locator("#device-pending-status")).toBeHidden();
+  await second.locator("#download-history-btn").click();
+  await expect(second.getByText(/History restored/)).toBeVisible();
+  await reloadSignedIn(second);
+  await showChats(second);
+  await openChat(second, peer.username);
+  await expect(message(second, "Before the new device joined")).toBeVisible();
+  await sendText(second, "After the new device joined");
+  await expect(message(first, "After the new device joined")).toBeVisible();
+  await showChats(friend);
+  await openChat(friend, owner.username);
+  await expect(message(friend, "After the new device joined")).toBeVisible();
+});
+
+test("recovery key export checks the password and closes when leaving the profile", async ({ app }) => {
+  const owner = await app.createAccount("recovery");
+  const page = await app.newPage(owner);
+  await page.locator('header [data-page="profile"]').click();
+  await page.locator("#recovery-key-btn").click();
+  await page.locator("#rk-export-btn").click();
+  await page.locator("#rk-pw-input").fill("incorrect-password");
+  await page.locator("#rk-pw-confirm").click();
+  await expect(page.locator("#rk-pw-error")).not.toBeEmpty();
+  await expect(page.locator("#rk-export-code")).toHaveCount(0);
+  await page.locator("#rk-pw-input").fill(owner.password);
+  await page.locator("#rk-pw-confirm").click();
+  await expect(page.locator("#rk-export-code")).toHaveValue(/.+/);
+  await page.locator("#rk-close").click();
+  await expect(page.locator("#rk-export-code")).toHaveCount(0);
+});
+
 test("registered devices can read a message that the server stores as ciphertext", async ({ app }) => {
   const [alice, bob] = await Promise.all([app.createAccount("encrypted_a"), app.createAccount("encrypted_b")]);
   const [sender, recipient] = await Promise.all([app.newPage(alice), app.newPage(bob)]);

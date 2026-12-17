@@ -134,6 +134,46 @@ header {
   white-space: nowrap;
 }
 
+.muted {
+  color: var(--text-muted);
+}
+
+.button-row {
+  display: flex;
+  gap: 8px;
+}
+
+#recovery-key-modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, .5);
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+#recovery-key-modal .key-card {
+  max-width: 480px;
+  width: 100%;
+  max-height: 90vh;
+  overflow: auto;
+}
+
+.key-card, .key-controls, .key-card form, #rk-regen-area {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.key-card p { color: var(--text-muted); font-size: 13px; }
+.key-card hr { border: 0; border-top: 1px solid var(--border); }
+.key-card .button-row .btn:not(.btn-sm) { flex: 1; }
+.key-card textarea { width: 100%; font: 12px monospace; resize: none; }
+.key-card .key-danger { color: var(--danger); border-color: var(--danger); }
+.key-gate, #rk-regen-area { border: 1px solid var(--border); padding: 10px; border-radius: 8px; }
+#rk-regen-area { border-color: var(--danger); background: rgba(229, 57, 53, .07); }
+
 /* ─── Forms ─── */
 .form-group {
   margin-bottom: 16px;
@@ -150,7 +190,7 @@ input, textarea, button, select {
   font-family: inherit;
 }
 
-/* ─── Apple emoji image replacement (via Twemoji parser) ─── */
+/* ─── Apple emoji ─── */
 img.emoji {
   height: 1.15em;
   width: 1.15em;
@@ -170,7 +210,7 @@ img.emoji {
   vertical-align: middle;
 }
 
-/* Emoji button icon (the 😁 grin static image, not a Twemoji replacement) */
+/* Emoji button icon */
 .emoji-btn img {
   width: 20px;
   height: 20px;
@@ -1026,6 +1066,17 @@ input:focus, textarea:focus {
   line-height: 1.4;
   transition: border-color 0.2s;
   cursor: text;
+}
+
+.chat-input-field [data-style="underline"] { text-decoration: underline; }
+.chat-input-field [data-style="strike"] { text-decoration: line-through; }
+.chat-input-field [data-style="mono"] { font: .9em monospace; }
+.chat-input-field [data-style="wave"] { color: var(--accent); border-bottom: 2px dotted var(--accent); }
+.chat-input-field [data-style="type"] { border-bottom: 1px dashed var(--text-muted); }
+.chat-input-field [data-style="rainbow"] {
+  background-image: linear-gradient(90deg, #ff4444, #ff9900, #44cc44, #22aaff, #8844ff, #ff44bb);
+  background-clip: text;
+  color: transparent;
 }
 
 .chat-input-field:focus {

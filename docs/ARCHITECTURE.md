@@ -30,14 +30,19 @@
 | Домен | diffract.ru |
 | Стадия | MVP в разработке |
 | Бэкенд | Rust, Axum 0.8, модульный монолит |
-| Фронтенд | Vanilla JS + Vite (временный, под замену) |
+| Фронтенд | React 19, JavaScript (JSX), Vite |
 | БД | PostgreSQL 16 |
-| Кеш / PubSub | Redis 7 |
-| Хранилище медиа | MinIO (S3-совместимый) |
-| Поиск | Elasticsearch 8 |
-| Шифрование сообщений | Шифрование для зарегистрированных устройств в веб-чате и нативный MLS-клиент. |
+| Кеш / PubSub | Redis 7, подключение при старте. Модули пока не используют Redis |
+| Хранилище медиа | Локально MinIO, на стенде S3-совместимый сервис `object-store` |
+| Поиск | Elasticsearch 8 в локальном Compose, индексация пока не реализована |
+| Веб-чат | WebSocket, по умолчанию шифрование для зарегистрированных устройств |
+| Нативный чат | Rust, egui, OpenMLS. Отдельный журнал событий и зашифрованные вложения |
 
-**Архитектурное решение:** модульный монолит — все модули живут в одном процессе и бинарнике, но изолированы по директориям и слоям. При необходимости каждый модуль можно вынести в отдельный микросервис, не переписывая логику.
+Бэкенд — модульный монолит. Веб-приложение и нативный клиент используют одни учётные записи, но ведут раздельные переписки. Бэкенд и нативный клиент подключают библиотеку [mls-wire](../mls-wire/src/lib.rs) с типами протокола MLS.
+
+Для первого запуска перейдите к [разделу 13](#13-быстрый-старт). Связи компонентов и потоки данных показаны в [UML-диаграммах](ARCHITECTURE_UML.md).
+
+В [PLUGINS.md](PLUGINS.md) описана планируемая поддержка интерактивных сообщений и постов в веб-приложении.
 
 ---
 
@@ -46,20 +51,23 @@
 ### Бэкенд
 - ✅ **Auth** — регистрация, логин, JWT access + refresh токены с ротацией, logout, `/me`
 - ✅ **Users** — профили, follow/unfollow, списки подписчиков/подписок, счётчики
-- ✅ **Posts** — создание/удаление постов, лайки, хронологическая лента (свои посты + подписки)
+- ✅ **Posts** — публикации с вложениями, удаление своих постов, лайки, хронологическая лента своих постов и подписок
 - ✅ **Messenger** — WebSocket real-time чат, DM и групповые чаты, история сообщений, typing indicators, read receipts
 - ✅ **Ключи устройств** — регистрация устройств и восстановление истории зашифрованного веб-чата.
 - ✅ **Notifications** — хранение, чтение, mark read, unread count
-- ✅ **Media** — multipart upload в MinIO с валидацией типов и размера (10MB)
+- ✅ **Media** — загрузка файлов в публичный бакет. Лимит тела multipart-запроса — 200 МиБ.
+- ✅ **MLS** — каталог устройств, привязка второго устройства, пакеты ключей, группы, журнал событий и приватный бакет для зашифрованных файлов.
 - ✅ **Middleware** — JWT-экстракторы `AuthUser` и `OptionalAuthUser`, единый тип ошибок
 
 ### Фронтенд (тестовый)
 - ✅ Регистрация и логин
-- ✅ Лента постов с лайками
-- ✅ Профиль пользователя
-- ✅ Чат-интерфейс: список чатов, окно переписки, создание DM
-- ✅ Real-time через WebSocket (typing, новые сообщения)
-- ✅ Auto-refresh JWT токенов
+- ✅ Лента, просмотр отдельного поста, лайки и повтор публикации без повторной загрузки вложений
+- ✅ Редактирование профиля и аватара, подписки и списки пользователей
+- ✅ Личные и групповые чаты, история, индикаторы набора и прочтения, удаление своих сообщений
+- ✅ Эмодзи, форматирование, галереи, видео и скачивание файлов
+- ✅ Регистрация устройств, код восстановления и обновление JWT
+
+Для нативного клиента доступны личные и групповые MLS-чаты, проверка контактов по кодам и привязка второго устройства. Ограничения описаны в [разделе 15](#нативный-mls-клиент).
 
 ---
 
@@ -69,17 +77,14 @@
 - ❌ **Поиск** — Elasticsearch подключён к инфре, но поисковые эндпоинты и индексация не написаны
 - ❌ **Алгоритмическая лента** — сейчас чистая хронология; нужен скоринг по лайкам, репостам, весу подписок
 - ❌ **Репосты** — поле `repost_count` в БД есть, логика не написана
-- ❌ **Медиа в постах** — поле `media_urls` есть, upload-эндпоинт есть, но интеграция между ними (прикрепить к посту) не сделана
-- ❌ **Групповые чаты через UI** — API поддерживает, фронт умеет только DM
-- ❌ **Push-уведомления** — нотификации создаются в БД, но не вызываются из других модулей (например, при лайке поста)
+- ❌ **Уведомления** — есть API чтения, но лайки и подписки пока не создают уведомлений. Push не подключён.
 - ❌ **Верификация email** — поле `is_verified` есть, логика не написана
-- ❌ **Аватары** — upload через `/api/media/upload` есть, но привязка к профилю (обновление `avatar_url`) через UI не сделана
-- ❌ **Блокировки** — таблицы нет, логика нет
-- ❌ **Rate limiting** — зависимость `tower-http` с feature `limit` добавлена, но middleware не подключено
-- ❌ **Commentsна посты**
+- ❌ **Блокировки пользователей** и **комментарии к постам**
+- ❌ **Rate limiting** — есть ограничения размера запросов, частота запросов не ограничена
+- ❌ **MLS** — отзыв устройств, изменение состава аккаунтов в группе, перенос старой истории и резервный архив
 
 ### Инфраструктура
-- ✅ [Тестовый стенд и автодеплой](deploy/staging/README.md)
+- ✅ [Тестовый стенд и автодеплой](../deploy/staging/README.md) — [GitHub Actions](../.github/workflows/staging.yml) проверяет сборки, оба режима веб-чата и MLS. Для `secure-client` тесты запускаются без графического интерфейса.
 - ❌ Мониторинг / метрики
 
 ---
@@ -90,21 +95,11 @@
 
 #### 1. Сообщения в обычном чате в тестовой конфигурации
 
-**Где:** `frontend/src/main.js`, функция `openChat()`
+[Веб-клиент](../frontend/src/devices/device.js) запрашивает `GET /api/messenger/mode`. По умолчанию `PLAIN_WEB_CHAT=false`. При [отправке](../frontend/src/chat/messages.js) клиент шифрует текст отдельно для устройств, сервер сохраняет эти копии в `message_device_ciphertexts`.
 
-```js
-// КОСТЫЛЬ: текст уходит как plaintext в поле encrypted_content
-sendWs({
-  type: "send_message",
-  chat_id: chatId,
-  encrypted_content: text,   // <-- должен быть реальный шифротекст
-  nonce: "test-nonce",       // <-- должен быть реальный nonce
-});
-```
+При `PLAIN_WEB_CHAT=true` клиент передаёт открытый текст в поле `encrypted_content`. Этот режим нужен для части браузерных тестов. Смена режима не преобразует старую историю.
 
-**Проблема:** бэкенд хранит то, что пришло, не проверяя шифрование. Сервер видит содержимое сообщений.
-
-Проект новой версии, которая добавит защиту к переписке и вложениям, описан в [разделе 15](#15-план-реализации-e2e-шифрования).
+**Вложения веб-чата.** Браузер загружает файлы через `/api/media/upload` в бакет с публичным чтением. В сообщение попадает ссылка. Даже при шифровании сообщения сам файл доступен по ссылке. [Нативный клиент](#нативный-mls-клиент) шифрует байты до загрузки и использует отдельный API.
 
 ---
 
@@ -116,9 +111,7 @@ sendWs({
 ws://host/api/messenger/ws?token=eyJhbGc...
 ```
 
-**Проблема:** токен попадает в server logs, proxy logs, browser history. Это нормально для тестирования, неприемлемо в продакшене.
-
-**Как заменить:** после установки WS-соединения клиент первым сообщением отправляет токен (`{"type":"auth","token":"..."`}), сервер валидирует и только потом начинает обрабатывать остальные команды. Само соединение при неудаче закрывается с кодом 4001.
+JWT в URL может попасть в журналы сервера или прокси. В зашифрованном режиме клиент дополнительно передаёт `device_id`. До перехода на одноразовый билет или аутентификацию первым сообщением исключайте параметры WS-запроса из логов.
 
 ---
 
@@ -128,13 +121,11 @@ ws://host/api/messenger/ws?token=eyJhbGc...
 
 **Где:** `backend/src/modules/notifications/repo.rs` — метод `create()` объявлен, но нигде не вызывается.
 
-**Что должно быть:** при лайке поста → уведомить автора; при follow → уведомить пользователя; при упоминании — уведомить упомянутого.
-
-**Как исправить:** в `PostsRepo::like()` и `UsersRepo::follow()` добавить вызов `NotificationsRepo::create()`. Либо ввести event bus внутри монолита (например, `tokio::sync::broadcast`).
+Создание уведомлений стоит связать с фактическим добавлением лайка в `PostsRepo::set_liked()` или подписки в `UsersRepo::follow()`. Повторный запрос не должен создавать дубликаты.
 
 #### 4. N+1 запросы в некоторых хендлерах
 
-**Где:** `messenger/handlers.rs` — `build_chat_response()` делает отдельный SQL-запрос на каждого участника чата; `posts/handlers.rs` — `build_post_response()` делает отдельный запрос для автора каждого поста в ленте.
+При чтении ленты `build_post_response()` отдельно запрашивает автора и лайк текущего пользователя для каждого поста. Для 20 постов получается 41 запрос. В `messenger/handlers.rs` аналогичные запросы выполняются для участников чатов и отправителей сообщений.
 
 **Как исправить:** использовать JOIN в SQL или батчевые запросы через `WHERE id = ANY($1)`.
 
@@ -164,10 +155,13 @@ CorsLayer::new().allow_origin(Any)  // разрешено всем
 
 | Файл | Назначение |
 |---|---|
-| `docker-compose.yml` | Поднимает все сервисы для локальной разработки |
-| `.env` | Переменные окружения для Docker Compose (корень) |
-| `backend/.env` | Переменные окружения для бэкенда (грузится через `dotenvy`) |
-| `.gitignore` | Исключает `target/`, `node_modules/`, `.env`, `.claude` |
+| [docker-compose.yml](../docker-compose.yml) | Локальные PostgreSQL, Redis, MinIO и Elasticsearch. Бэкенд и Vite запускаются отдельно |
+| `.env` в корне | Необязательные переопределения значений Compose. Для запуска с настройками по умолчанию не нужен |
+| [backend/.env.example](../backend/.env.example) | Шаблон для запуска бэкенда с хоста |
+| `backend/.env` | Локальные значения для `dotenvy`. Запускайте бэкенд из каталога `backend` |
+| [.gitignore](../.gitignore) | Исключает `target/`, `node_modules/` и локальные `.env` |
+| [deploy/staging/compose.yml](../deploy/staging/compose.yml) | Стек CI и стенда с готовыми образами бэкенда и Caddy |
+| [deploy/staging/Caddyfile](../deploy/staging/Caddyfile) | Раздача фронтенда, проксирование `/api/*` с WebSocket и чтение публичных медиа |
 
 ### Docker-сервисы
 
@@ -175,28 +169,35 @@ CorsLayer::new().allow_origin(Any)  // разрешено всем
 |---|---|---|---|
 | `diffract-postgres` | postgres:16-alpine | 5432 | volume `postgres_data` |
 | `diffract-redis` | redis:7-alpine | 6379 | volume `redis_data` |
-| `diffract-minio` | minio/minio | 9000 (API), 9001 (UI) | volume `minio_data` |
+| `diffract-minio` | minio/minio:latest | 9000 (API), 9001 (UI) | volume `minio_data` |
 | `diffract-elasticsearch` | elasticsearch:8.13.0 | 9200 | volume `elastic_data` |
 
-> **Сброс данных:** `docker-compose down -v` — удаляет все volumes и пересоздаёт БД с нуля.
+PostgreSQL и Redis должны принимать подключения до запуска бэкенда. При старте бэкенд применяет миграции и пытается подготовить бакет для медиа. Для работы с файлами нужен MinIO. Elasticsearch можно оставить выключенным.
+
+Локальный Compose публикует порты контейнеров на всех интерфейсах. Используйте стандартные пароли только в изолированном окружении разработки. Порядок остановки и удаления данных приведён в [разделе 13](#сброс-базы-данных).
 
 ### Переменные окружения (backend/.env)
 
-```
-DATABASE_URL      — строка подключения к PostgreSQL
-REDIS_URL         — строка подключения к Redis
-S3_ENDPOINT       — URL MinIO (http://localhost:9000)
-S3_BUCKET         — имя бакета (diffract-media)
-S3_ACCESS_KEY     — ключ доступа MinIO
-S3_SECRET_KEY     — секрет MinIO
-ELASTICSEARCH_URL — URL Elasticsearch
-JWT_SECRET        — секрет для подписи JWT
-JWT_ACCESS_TTL_SECS  — TTL access токена (900 = 15 минут)
-JWT_REFRESH_TTL_SECS — TTL refresh токена (2592000 = 30 дней)
-SERVER_HOST       — хост сервера (0.0.0.0)
-SERVER_PORT       — порт сервера (3000)
-RUST_LOG          — уровень логов (diffract=debug,tower_http=debug)
-```
+[Config::from_env()](../backend/src/config.rs) требует 10 переменных. Если вы меняете настройки Compose, синхронизируйте с ними параметры бэкенда.
+
+| Обязательные переменные | Назначение |
+|---|---|
+| `DATABASE_URL` | Строка PostgreSQL с `POSTGRES_USER`, `POSTGRES_PASSWORD`, портом 5432 и `POSTGRES_DB` |
+| `REDIS_URL` | Строка Redis с `REDIS_PASSWORD` и портом 6379 |
+| `S3_ENDPOINT`, `S3_BUCKET` | Адрес S3 API MinIO и имя публичного бакета. Для MLS сервер вычисляет имя отдельного бакета |
+| `S3_ACCESS_KEY`, `S3_SECRET_KEY` | В локальном Compose соответствуют `MINIO_ROOT_USER` и `MINIO_ROOT_PASSWORD` |
+| `ELASTICSEARCH_URL` | Адрес для конфигурации. Подключение к поиску при старте не выполняется |
+| `JWT_SECRET` | Локальный ключ подписи токенов. Замените значение из шаблона |
+| `JWT_ACCESS_TTL_SECS`, `JWT_REFRESH_TTL_SECS` | Срок жизни токенов в секундах. В шаблоне — 900 и 2592000 |
+
+| Дополнительные настройки | Поведение без переменной |
+|---|---|
+| `MEDIA_PUBLIC_BASE_URL` | По умолчанию совпадает с `S3_ENDPOINT`. Пустая строка даёт относительные URL для Caddy на стенде |
+| `PLAIN_WEB_CHAT` | `false` — шифрование для устройств. `true` — открытый текст в веб-чате |
+| `SERVER_HOST`, `SERVER_PORT` | `0.0.0.0` и `3000`. Шаблон ограничивает доступ к бэкенду адресом `127.0.0.1` |
+| `RUST_LOG` | Фильтр логов `tracing_subscriber`. Шаблон включает сообщения приложения уровня `info` |
+
+На стенде Caddy принимает запросы к [публичным адресам](../deploy/staging/public.Caddyfile). Для локальной разработки достаточно прокси Vite. Настройки стенда и ключи деплоя для этого не нужны.
 
 ---
 
@@ -204,10 +205,17 @@ RUST_LOG          — уровень логов (diffract=debug,tower_http=debug
 
 ```
 backend/
-├── Cargo.toml                    # зависимости проекта
-├── .env                          # переменные окружения
+├── Cargo.toml                    # зависимости, включая ../mls-wire
+├── Cargo.lock                    # версии зависимостей бэкенда
+├── .env.example                  # шаблон локальной конфигурации
+├── .env                          # локальная копия, исключена из Git
 ├── migrations/
-│   └── 0001_init.sql             # вся схема БД (единственная миграция)
+│   ├── 0001_init.sql
+│   ├── 0002_e2ee_devices.sql
+│   ├── 0003_mls_v1.sql
+│   ├── 0004_mls_objects.sql
+│   ├── 0005_mls_device_pairings.sql
+│   └── 0006_mls_device_admission.sql
 └── src/
     ├── main.rs                   # точка входа, сборка роутера, запуск сервера
     ├── config.rs                 # Config struct — парсит все env переменные
@@ -224,7 +232,7 @@ backend/
         │   ├── models.rs         # Request/Response structs + DB row structs
         │   ├── repo.rs           # SQL-запросы к БД
         │   ├── service.rs        # бизнес-логика (хэширование, JWT генерация)
-        │   └── handlers.rs       # Axum хендлеры (register, login, refresh, logout, me)
+        │   └── handlers.rs       # регистрация, сеансы, профиль и проверка пароля
         ├── users/
         │   ├── mod.rs
         │   ├── models.rs
@@ -235,13 +243,23 @@ backend/
         │   ├── models.rs
         │   ├── repo.rs
         │   └── handlers.rs
+        ├── devices/              # устройства веб-чата и синхронизация истории
+        │   ├── mod.rs
+        │   ├── models.rs
+        │   ├── repo.rs
+        │   └── handlers.rs
         ├── messenger/
         │   ├── mod.rs
         │   ├── models.rs         # WsClientMessage, WsServerMessage, REST models, DB rows
-        │   ├── repo.rs           # SQL-запросы (чаты, сообщения, ключи)
-        │   ├── handlers.rs       # REST хендлеры (create_chat, list_chats, get_messages)
+        │   ├── repo.rs           # чаты, участники, сообщения и копии для устройств
+        │   ├── handlers.rs       # режим веб-чата, создание и чтение чатов, история
         │   ├── hub.rs            # ConnectionHub — in-memory WebSocket роутинг
         │   └── ws.rs             # WebSocket upgrade handler + обработка WS-команд
+        ├── mls.rs                # каталог, пакеты ключей, группы и события
+        ├── mls/
+        │   ├── devices.rs        # дополнительное устройство и приглашения
+        │   ├── files.rs          # зашифрованные файлы в приватном бакете
+        │   └── pairings.rs       # сеансы привязки устройств
         ├── notifications/
         │   ├── mod.rs
         │   ├── models.rs
@@ -283,7 +301,7 @@ backend/
 ```rust
 pub struct AppState {
     pub db: PgPool,                          // пул PostgreSQL соединений
-    pub redis: redis::aio::ConnectionManager, // пул Redis соединений
+    pub redis: redis::aio::ConnectionManager, // подключение к Redis
     pub config: Config,                       // конфиг приложения
     pub s3_client: S3Client,                  // клиент MinIO/S3
     pub hub: ConnectionHub,                   // WebSocket connection hub
@@ -305,12 +323,12 @@ pub struct AppState {
 
 | Файл | Содержимое |
 |---|---|
-| `models.rs` | `RegisterRequest` (с валидацией через `#[derive(Validate)]`), `LoginRequest`, `RefreshRequest`, `AuthResponse`, `UserInfo`, `UserRow` (DB), `RefreshTokenRow` (DB) |
-| `repo.rs` | `AuthRepo` — `create_user`, `find_by_login`, `find_by_id`, `store_refresh_token`, `find_refresh_token`, `delete_refresh_token`, `delete_user_refresh_tokens` |
-| `service.rs` | `AuthService` — `register`, `login`, `refresh`, `logout`. Приватные хелперы: `hash_password` (Argon2), `verify_password`, `generate_token_pair`, `hash_token` (SHA-256 для хранения refresh токена) |
-| `handlers.rs` | 5 хендлеров: `register`, `login`, `refresh`, `logout`, `me` |
+| `models.rs` | `RegisterRequest`, `LoginRequest`, `RefreshRequest`, `VerifyPasswordRequest`, `AuthResponse`, `UserInfo`, `UserRow` |
+| `repo.rs` | Создание и поиск пользователя, хранение и отзыв хешей refresh-токенов |
+| `service.rs` | Проверка пароля (Argon2), выпуск JWT, ротация refresh-токенов и выход |
+| `handlers.rs` | `register`, `login`, `refresh`, `logout`, `logout_session`, `me`, `verify_password` |
 
-**Логика refresh токенов:** токен не хранится в БД напрямую — хранится его SHA-256 хэш. При refresh старый токен удаляется, создаётся новый (rotation). Это защищает от компрометации БД.
+В PostgreSQL хранится SHA-256 хеш refresh-токена. При обновлении `consume_refresh_token()` удаляет старую запись, новый хеш сохраняется в той же транзакции. `logout_session` отзывает один refresh-токен, `logout` — все refresh-токены аккаунта.
 
 #### `modules/users/`
 
@@ -325,32 +343,42 @@ pub struct AppState {
 | Файл | Содержимое |
 |---|---|
 | `models.rs` | `CreatePostRequest`, `PostResponse`, `PostAuthor`, `PostRow` (DB), `FeedParams` |
-| `repo.rs` | `PostsRepo` — `create`, `find_by_id`, `delete`, `like`, `unlike`, `is_liked`, `feed` (cursor-based по `created_at`), `user_posts` |
+| `repo.rs` | `PostsRepo` — `create`, `find_by_id`, `delete`, `set_liked`, `is_liked`, `feed`, `user_posts` |
 | `handlers.rs` | `create_post`, `get_post`, `delete_post`, `like_post`, `unlike_post`, `feed`. Хелпер `build_post_response` собирает полный ответ с автором и флагом `is_liked` |
 
 **Лента (`feed`):** возвращает посты авторов на которых подписан пользователь + свои посты, отсортированные по `created_at DESC`. Пагинация cursor-based: передаётся `before` (datetime), возвращается следующая порция до этой метки.
 
+#### `modules/devices/`
+
+Модуль хранит ключи веб-устройств, обрабатывает подтверждение и удаление устройств, выдаёт наборы открытых ключей и передаёт пакеты истории. События `new_device_pending`, `device_approved` и `history_sync_ready` идут через `ConnectionHub`.
+
 #### `modules/messenger/`
 
-Самый сложный модуль. Имеет два транспорта: REST (история, создание чатов) и WebSocket (real-time).
+Веб-чат использует REST для создания чатов и чтения истории, WebSocket — для обмена событиями.
 
 | Файл | Содержимое |
 |---|---|
 | `models.rs` | `WsClientMessage` (enum с тегом `type`), `WsServerMessage` (enum с тегом `type`), REST-модели, DB-строки |
-| `repo.rs` | `MessengerRepo` — методы для чатов, участников, сообщений, E2E ключей |
-| `handlers.rs` | `create_chat` (находит существующий DM перед созданием), `list_chats`, `get_messages` |
-| `hub.rs` | `ConnectionHub` — хранит `HashMap<Uuid, Vec<Sender>>` (user_id → список WS-соединений). Методы: `register`, `unregister`, `send_to_user`, `send_to_users`, `is_online` |
-| `ws.rs` | `ws_handler` — upgrade с JWT из query param `?token=`. После апгрейда запускает два параллельных tokio-таска: один читает из hub и шлёт в WS, другой читает из WS и диспетчеризует команды |
+| `repo.rs` | `MessengerRepo` — участники, сообщения, копии для устройств и отметки о прочтении |
+| `handlers.rs` | `chat_mode`, `create_chat` (проверяет наличие DM), `list_chats`, `get_messages` |
+| `hub.rs` | `ConnectionHub` хранит в памяти по одному каналу на пару пользователя и устройства. В открытом режиме без `device_id` соединение получает случайный UUID |
+| `ws.rs` | Проверка JWT и устройства, чтение клиентских команд и отправка событий через хаб |
 
-**WebSocket-команды клиент → сервер:**
+**WebSocket-команды клиент → сервер**
 
 | `type` | Параметры | Действие |
 |---|---|---|
-| `send_message` | `chat_id`, `encrypted_content`, `nonce`, `message_type?` | Сохраняет в БД, рассылает всем участникам чата |
-| `typing` | `chat_id` | Рассылает другим участникам |
-| `mark_read` | `chat_id`, `message_id` | Рассылает другим участникам |
-| `upload_pre_keys` | `identity_key`, `signed_pre_key`, `signed_pre_key_signature`, `one_time_pre_keys[]` | Сохраняет key bundle в БД |
-| `request_key_bundle` | `user_id` | Возвращает key bundle + один OTP-ключ (помечает использованным) |
+| `send_message` | `chat_id`, `message_type?`, содержимое по режиму чата | Сохраняет сообщение и рассылает `new_message` |
+| `typing` | `chat_id` | Передаёт индикатор набора другим участникам |
+| `mark_read` | `chat_id`, `message_id` | Обновляет отметку о прочтении и рассылает `messages_read` |
+| `request_key_bundles` | `user_id` | Возвращает `key_bundles` с открытыми данными устройств |
+| `delete_message` | `chat_id`, `message_id` | Удаляет собственное сообщение и рассылает `message_deleted` |
+
+В режиме шифрования `send_message` содержит массив `device_ciphertexts` с полями `device_id`, `encrypted_content` и `nonce` для каждого устройства. В открытом режиме `encrypted_content` и `nonce` передаются на верхнем уровне. Сервер отклоняет несовместимый с режимом формат.
+
+#### `modules/mls.rs` и `modules/mls/`
+
+[Роутер MLS](../backend/src/modules/mls.rs) обслуживает нативный клиент. [mls-wire](../mls-wire/src/lib.rs) определяет типы запросов, ответов и ограничения размеров. Клиент читает журнал каждой группы по HTTP с курсором `after`. При потере связи он продолжает чтение с сохранённой позиции. События MLS не проходят через `ConnectionHub`.
 
 #### `modules/notifications/`
 
@@ -365,14 +393,14 @@ pub struct AppState {
 | Файл | Содержимое |
 |---|---|
 | `models.rs` | `UploadResponse { url, key }` |
-| `service.rs` | `MediaService::create_s3_client()` — создаёт S3Client с `force_path_style(true)` (обязательно для MinIO). `upload()` — генерирует уникальный ключ `uploads/{uuid}/{uuid}.ext`, загружает через `put_object`. `ensure_bucket()` — создаёт бакет если не существует |
-| `handlers.rs` | `upload` — multipart хендлер. Проверяет MIME-тип (jpeg/png/gif/webp/mp4/webm) и размер (max 10MB). Возвращает массив `UploadResponse` |
+| `service.rs` | `create_s3_client()` включает `force_path_style`. `ensure_bucket()` пытается создать бакет и установить публичное чтение. `upload()` записывает объект под ключом `uploads/{uuid}.ext` |
+| `handlers.rs` | `upload` принимает multipart, проверяет размер файла и возвращает массив `UploadResponse`. Лимит тела запроса — 200 МиБ. MIME-тип определяет расширение, для неизвестного типа используется `.bin` |
 
 ---
 
 ## 7. Backend — шаблоны и паттерны
 
-### Структура модуля (повторяется в каждом модуле)
+### Структура модуля (типовой вариант)
 
 ```
 modules/<name>/
@@ -479,25 +507,28 @@ main.rs
   │
   ├── Config (из .env)
   │
-  ├── AppState ──────────────────────────────────────────────────────┐
-  │   ├── db: PgPool          ← все Repo-методы принимают &PgPool   │
-  │   ├── redis: ConnMgr      ← пока не используется в логике        │
-  │   ├── config: Config      ← JWT секрет, бакет, TTL              │
-  │   ├── s3_client           ← MediaService::upload()               │
-  │   └── hub: ConnectionHub  ← ws.rs: send_to_users()              │
-  │                                                                   │
-  └── Router                                                         │
-      ├── /api/auth      → modules::auth::router()                   │
-      ├── /api/users     → modules::users::router()                  │
-      ├── /api/posts     → modules::posts::router()                  │
-      ├── /api/messenger → modules::messenger::router()              │
-      │     ├── REST: handlers.rs                                     │
-      │     └── WS:   ws.rs ──→ hub.rs ──→ WsServerMessage          │
-      ├── /api/notifications → modules::notifications::router()      │
-      └── /api/media     → modules::media::router()                  │
-                                                                      │
-middleware/auth.rs ← AuthUser, OptionalAuthUser (используются в handlers ─┘
-errors.rs          ← AppError, AppResult<T> (используются везде)
+  ├── AppState
+  │   ├── db: PgPool          ← PostgreSQL
+  │   ├── redis: ConnMgr      ← подключение при старте
+  │   ├── config: Config      ← JWT, S3, TTL, режим веб-чата
+  │   ├── s3_client           ← публичные медиа и приватные файлы MLS
+  │   └── hub: ConnectionHub  ← события веб-чата и устройств
+  │
+  └── Router
+      ├── /api/health        → 204 No Content
+      ├── /api/auth          → modules::auth::router()
+      ├── /api/devices       → modules::devices::router()
+      ├── /api/users         → modules::users::router()
+      ├── /api/posts         → modules::posts::router()
+      ├── /api/messenger     → modules::messenger::router()
+      │     ├── REST: handlers.rs
+      │     └── WS:   ws.rs → hub.rs → WsServerMessage
+      ├── /api/e2e/v1        → modules::mls::router()
+      ├── /api/notifications → modules::notifications::router()
+      └── /api/media         → modules::media::router()
+
+middleware/auth.rs → AuthUser, OptionalAuthUser
+errors.rs          → AppError, AppResult<T>
 ```
 
 **Поток запроса:**
@@ -514,14 +545,20 @@ HTTP Request
 
 **Поток WebSocket-сообщения:**
 ```
-Browser WS → ws_handler (upgrade + JWT валидация)
-  → handle_socket (два tokio::spawn)
-  → Recv task: handle_client_message()
-      → MessengerRepo::store_message() → PostgreSQL
-      → MessengerRepo::get_chat_members() → PostgreSQL
-      → hub.send_to_users([member_ids], WsServerMessage)
-  → Send task: hub_rx.recv() → ws sender
-      → Browser WS (все вкладки пользователя)
+Browser WS → ws_handler (JWT, device_id) → handle_socket
+  → handle_client_message → проверка участия в чате
+      ├── шифрование → store_message_e2ee → send_to_device
+      └── открытый текст → store_message → send_to_users
+  → hub_rx.recv() → событие new_message в браузере
+```
+
+**Поток сообщения MLS**
+
+```
+secure-client → POST /api/e2e/v1/groups/{group}/events
+  → проверка участника и эпохи → запись в PostgreSQL
+  → другой клиент запрашивает GET …/events?after=…
+  → проверка события и расшифровка на устройстве
 ```
 
 ---
@@ -530,26 +567,41 @@ Browser WS → ws_handler (upgrade + JWT валидация)
 
 ```
 frontend/
-├── package.json      # зависимости: только vite
-├── vite.config.js    # proxy /api/* → localhost:3000
-├── index.html        # единственная HTML-страница, подключает main.js и style.css
+├── package.json              # React, Vite, Playwright и emoji-datasource-apple
+├── package-lock.json         # версии для npm ci
+├── vite.config.js            # прокси HTTP и WebSocket
+├── playwright.config.js      # настройки браузерных тестов
+├── scripts/copy-emoji.mjs    # копирование PNG в public/emoji/apple/64
+├── tests/e2e/                # сценарии Playwright и тестовые видео
+├── index.html                # точка входа приложения
 └── src/
-    ├── main.js       # весь JS-код: роутер, рендеринг страниц, WS-логика
-    ├── api.js        # API-клиент: все fetch-вызовы к бэкенду
-    └── style.css     # все стили
+    ├── main.jsx              # точка входа React
+    ├── App.jsx               # навигация, сессия, шапка и опрос уведомлений
+    ├── auth/                 # вход и регистрация
+    ├── social/               # лента, посты, профили, подписки и уведомления
+    ├── devices/              # регистрация, подтверждение и восстановление ключей
+    ├── chat/                 # диалоги, история, обмен сообщениями и WebSocket
+    │   ├── composer/         # поле ввода, выделение, форматирование и эмодзи
+    │   └── content/          # разбор сообщений, текстовые эффекты и вложения
+    ├── shared/               # общие компоненты и хуки
+    ├── api.js                # HTTP-клиент, JWT и подключение к WebSocket
+    ├── crypto.js             # ключи устройств, шифрование и IndexedDB
+    └── style.css             # стили
 ```
 
 ### `vite.config.js`
-Настроен proxy: все запросы `/api/*` перенаправляются на `http://localhost:3000`, WS `/api/messenger/ws` — на `ws://localhost:3000`. Это позволяет фронту работать на порту 5173 без CORS-проблем в разработке.
+Vite слушает порт `5173` и пересылает `/api/*`, включая WebSocket, на `http://127.0.0.1:3000`. Для другого адреса задайте `DIFFRACT_API_ORIGIN` в окружении процесса Vite.
 
 ### `api.js`
 Центральный модуль для всех HTTP-запросов. Экспортирует именованные объекты по доменам:
 
 ```
-auth      — register, login, logout, me, setTokens, clearTokens, getToken, isLoggedIn
+auth      — register, login, logout, me, verifyPassword, setTokens, clearTokens, getToken, isLoggedIn
 users     — profile, updateProfile, follow, unfollow, followers, following
 posts     — create, get, delete, like, unlike, feed
-messenger — createChat, listChats, getMessages, connectWs
+devices   — register, list, approve, revoke, uploadPreKeys, getUserBundles, обмен пакетами истории
+messenger — getPlainWebChat, createChat, listChats, getMessages, connectWs
+media     — upload
 notifications — list, markRead, markAllRead, unreadCount
 ```
 
@@ -557,43 +609,24 @@ notifications — list, markRead, markAllRead, unreadCount
 
 **Хранение токенов:** `localStorage` (`access_token`, `refresh_token`).
 
-### `main.js`
+### `crypto.js`
 
-Организован как минимальный SPA без фреймворка:
+Хранит ключи и данные веб-устройства в IndexedDB (`diffract-crypto`). Для шифрования сообщений использует X25519, HKDF и AES-GCM. Нативный клиент хранит ключи и историю отдельно.
 
-**Глобальное состояние:**
-```js
-let currentUser = null;   // кешированный результат /auth/me
-let ws = null;            // текущее WS-соединение
-let currentChatId = null; // открытый чат
-```
+### `main.jsx` и `App.jsx`
 
-**Роутер:**
-```js
-const routes = { login, register, feed, profile, chats };
-function navigate(page, params = {}) { ... }
-```
+[main.jsx](../frontend/src/main.jsx) монтирует React в `#app`. [App.jsx](../frontend/src/App.jsx) восстанавливает сессию через `auth.me()` и выбирает страницу из `pages`. Навигация хранится в памяти. При смене страницы React создаёт новый экземпляр экрана. Компонент `Workspace` остаётся смонтированным до конца сессии, поэтому навигация сохраняет подключение чата.
 
-**WS-менеджмент:** `connectWs()` / `disconnectWs()` / `sendWs()`. После дисконнекта — автоматический реконнект через 3 секунды (пока пользователь залогинен).
-
-**Страницы:**
-| Функция | Что рендерит |
+| Модуль | Ответственность |
 |---|---|
-| `renderLogin()` | Форма входа |
-| `renderRegister()` | Форма регистрации |
-| `renderFeed()` | Форма поста + лента + лайки |
-| `renderProfile()` | Профиль текущего пользователя |
-| `renderChats()` | Двухколоночный layout: список чатов + окно переписки |
+| [AuthForm](../frontend/src/auth/AuthForm.jsx) | Вход и регистрация |
+| [Posts](../frontend/src/social/Posts.jsx) | Создание поста, повтор отправки без повторной загрузки файлов, просмотр ленты и отдельного поста |
+| [Profile](../frontend/src/social/Profile.jsx), [Notifications](../frontend/src/social/Notifications.jsx) | Профиль, аватар, подписки и уведомления |
+| [DeviceBanners](../frontend/src/devices/DeviceBanners.jsx), [Recovery](../frontend/src/devices/Recovery.jsx) | Подтверждение устройств, перенос истории и управление ключами |
+| [Chats](../frontend/src/chat/Chats.jsx), [Conversation](../frontend/src/chat/Conversation.jsx) | Список диалогов, открытая переписка, индикаторы прочтения и набора |
+| [useConnection](../frontend/src/chat/useConnection.js), [connection](../frontend/src/chat/connection.js) | Инициализация устройства, WebSocket, повторное подключение через 3 секунды, подписки на события |
+| [useHistory](../frontend/src/chat/useHistory.js), [messages](../frontend/src/chat/messages.js) | Загрузка и расшифровка истории, объединение с новыми сообщениями и удалениями во время загрузки |
 
-**Чат-функции:**
-| Функция | Назначение |
-|---|---|
-| `loadChatList()` | Загружает и рендерит список чатов в сайдбаре |
-| `openChat(chatId)` | Открывает чат: загружает историю, вешает обработчики отправки и typing |
-| `renderMessage(msg)` | HTML одного сообщения (своё/чужое по `sender_id === currentUser.id`) |
-| `appendMessage(msg)` | Добавляет сообщение в конец при получении через WS |
-| `showNewChatDialog()` | Модальное окно для создания DM по username |
-| `handleWsMessage(msg)` | Диспетчер входящих WS-сообщений по полю `type` |
 
 ### `style.css`
 
@@ -623,64 +656,32 @@ CSS-переменные в `:root`:
 
 ## 10. Frontend — паттерны
 
-### Шаблон страницы
+### Страницы и состояние
 
-```js
-function renderMyPage(container) {
-  container.innerHTML = `...HTML...`;
+Для нового экрана добавьте React-компонент в каталог соответствующего раздела и зарегистрируйте его в `pages` в [App.jsx](../frontend/src/App.jsx). Данные пользователя, навигация, уведомления и подключение чата доступны через `useSession()`. Состояние формы или открытого меню храните в самом компоненте.
 
-  // Навешиваем обработчики после рендера
-  document.getElementById("my-btn").onclick = async () => {
-    try {
-      const data = await someApiCall();
-      // обновить UI
-    } catch (err) {
-      document.getElementById("error").textContent = err.message || "Error";
-    }
-  };
-}
-```
+### Запросы к API
 
-### Шаблон API-вызова
+В [shared/hooks.js](../frontend/src/shared/hooks.js) хук `useResource` загружает данные по ключу и игнорирует запоздалый ответ после смены экрана. Передавайте ему стабильную функцию, например `useResource(users.profile, username)`. Для действий по кнопке `useTask` отслеживает занятость и ошибку, блокируя повторный запуск.
 
-```js
-try {
-  const result = await api.someMethod(payload);
-  // успех
-} catch (err) {
-  // err — это объект { error: string, message: string } от бэкенда
-  showError(err.message || "Something went wrong");
-}
-```
+### Отправка и отображение сообщений
 
-### Шаблон отправки WS-сообщения
+1. [Composer](../frontend/src/chat/composer/Composer.jsx) управляет черновиком. [editor.js](../frontend/src/chat/composer/editor.js) работает с выделением внутри `contenteditable` и сериализует текст и стили в массив фрагментов `{ t, s }`.
+2. [sendDraft](../frontend/src/chat/content/attachments.js) загружает вложения и передаёт текст, файл, медиа или галерею в `client.publish`. Режим выбирается при регистрации устройства. При отсутствии ключей в зашифрованном режиме отправка останавливается.
+3. [parseContent](../frontend/src/chat/content/parse.js) разбирает полученные данные. [MessageContent](../frontend/src/chat/content/MessageContent.jsx) отображает их через JSX. Неизвестный формат выводится как обычный текст.
 
-```js
-sendWs({
-  type: "send_message",    // совпадает с WsClientMessage variant в snake_case
-  chat_id: "uuid",
-  encrypted_content: "...",
-  nonce: "...",
-});
-```
+### Работа с DOM
 
-### Экранирование HTML
+Обычные сообщения и посты передаются React как текст. Содержимым поля ввода управляет браузер. Не вставляйте полученные строки как HTML. Проект будущей среды исполнения пользовательского кода описан в [PLUGINS.md](PLUGINS.md).
 
-Всегда используй `escapeHtml()` перед вставкой пользовательских данных в innerHTML:
-
-```js
-function escapeHtml(str) {
-  const div = document.createElement("div");
-  div.textContent = str;
-  return div.innerHTML;
-}
-```
 
 ---
 
 ## 11. API Reference
 
-Все эндпоинты с префиксом `/api`. Авторизованные требуют заголовок `Authorization: Bearer <access_token>`.
+Базовый префикс API — `/api`. Для защищённых HTTP-запросов нужен `Authorization: Bearer <access_token>`. У WebSocket отдельная проверка параметров подключения. Для таблицы MLS используется полный префикс `/api/e2e/v1`.
+
+`GET /api/health` доступен без авторизации. Если бэкенд принимает запросы, ответ — `204 No Content`. Этот маршрут не проверяет доступность хранилищ.
 
 ### Auth
 
@@ -692,8 +693,24 @@ function escapeHtml(str) {
 | POST | `/auth/logout` | ✓ | — | `{message}`, отзыв всех refresh-токенов аккаунта |
 | POST | `/auth/logout/session` | refresh-токен | `{refresh_token}` | `{message}`, отзыв текущего refresh-токена |
 | GET | `/auth/me` | ✓ | — | `UserInfo` |
+| POST | `/auth/verify-password` | ✓ | `{password}` | `{"ok": true}` |
 
-`AuthResponse`: `{access_token, refresh_token, user: UserInfo}`
+`AuthResponse` содержит `access_token`, `refresh_token` и `user` типа `UserInfo`.
+
+### Devices
+
+Маршруты веб-чата требуют access-токен. Форматы запросов и ответов определены в [devices/models.rs](../backend/src/modules/devices/models.rs).
+
+| Метод | Путь | Назначение |
+|---|---|---|
+| POST | `/devices` | Регистрация устройства, ответ `201` с `device_id` и `is_verified` |
+| GET | `/devices` | Устройства текущего пользователя |
+| POST | `/devices/{id}/approve` | Подтверждение устройства |
+| DELETE | `/devices/{id}` | Удаление устройства |
+| POST | `/devices/{id}/pre-keys` | Добавление одноразовых ключей |
+| GET | `/devices/user-bundles/{user_id}` | Открытые ключи подтверждённых устройств пользователя |
+| POST | `/devices/history-sync` | Передача зашифрованного пакета истории |
+| GET, DELETE | `/devices/{id}/history-sync` | Получение или удаление пакета истории |
 
 ### Users
 
@@ -712,19 +729,43 @@ function escapeHtml(str) {
 |---|---|---|---|---|
 | POST | `/posts` | ✓ | `{content, media_urls?}` | `PostResponse` |
 | GET | `/posts/feed` | ✓ | `?before&limit` | `PostResponse[]` |
-| GET | `/posts/{id}` | — | — | `PostResponse` |
+| GET | `/posts/{id}` | optional | — | `PostResponse` с учётом лайка текущего пользователя |
 | DELETE | `/posts/{id}` | ✓ | — | `{message}` |
-| POST | `/posts/{id}/like` | ✓ | — | `{message}` |
-| DELETE | `/posts/{id}/like` | ✓ | — | `{message}` |
+| POST | `/posts/{id}/like` | ✓ | — | `{message, like_count}` |
+| DELETE | `/posts/{id}/like` | ✓ | — | `{message, like_count}` |
 
 ### Messenger
 
 | Метод | Путь | Auth | Тело | Ответ |
 |---|---|---|---|---|
-| GET | `/messenger/ws` | query `?token=` | WS upgrade | WebSocket |
+| GET | `/messenger/mode` | — | — | `false` для шифрования, `true` для открытого текста |
+| GET | `/messenger/ws` | query `token` | `device_id` обязателен при шифровании | WebSocket |
 | POST | `/messenger/chats` | ✓ | `{member_ids[], name?, is_group?}` | `ChatResponse` |
-| GET | `/messenger/chats` | ✓ | — | `ChatResponse[]` |
-| GET | `/messenger/chats/{id}/messages` | ✓ | `?before&limit` | `MessageResponse[]` |
+| GET | `/messenger/chats` | ✓ | `?device_id` | `ChatResponse[]` |
+| GET | `/messenger/chats/{chat_id}/messages` | ✓ | `?device_id&before&limit` | `MessageResponse[]` |
+
+Для зашифрованной истории передавайте `device_id`. Без него сервер возвращает маркер `e2ee` вместо копии сообщения для устройства.
+
+### MLS
+
+В этой таблице пути указаны относительно `/api/e2e/v1`. Для всех запросов нужен access-токен. Примеры вызовов есть в [клиенте](../secure-client/src/relay.rs), форматы данных — в [mls-wire](../mls-wire/src/lib.rs).
+
+| Метод | Путь | Назначение |
+|---|---|---|
+| POST | `/directory` | Опубликовать каталог основного устройства |
+| GET | `/accounts/{account}/directory` | Получить каталог аккаунта |
+| GET, POST | `/packages` | Проверить запас или опубликовать пакеты ключей |
+| POST | `/accounts/{account}/packages/reserve` | Зарезервировать пакет для вступления |
+| GET, POST | `/groups` | Получить группы с курсором `after` (UUID) или создать группу |
+| GET, POST | `/groups/{group}/events` | Прочитать события после номера `after` или добавить событие |
+| PUT, GET | `/groups/{group}/files/{object}` | Загрузить или получить зашифрованный файл |
+| POST, GET | `/pairings/{session}` | Начать привязку или проверить состояние сеанса |
+| PUT | `/pairings/{session}/{step}` | Передать пакет шага `request` или `approval` |
+| POST | `/devices` | Опубликовать дополнительное устройство |
+| GET | `/accounts/{account}/additional-device` | Получить данные дополнительного устройства |
+| GET, POST | `/devices/{device}/packages` | Проверить запас или опубликовать пакеты дополнительного устройства |
+| POST | `/devices/{device}/packages/reserve` | Зарезервировать пакет дополнительного устройства |
+| GET | `/devices/{device}/welcomes` | Получить приглашения с курсором `after` |
 
 ### Notifications
 
@@ -739,13 +780,13 @@ function escapeHtml(str) {
 
 | Метод | Путь | Auth | Тело | Ответ |
 |---|---|---|---|---|
-| POST | `/media/upload` | ✓ | multipart/form-data | `UploadResponse[]` |
+| POST | `/media/upload` | ✓ | multipart/form-data, опционально `?download=true` | `UploadResponse[]` |
 
-`UploadResponse`: `{url, key}` — `url` для отображения, `key` для хранения в БД.
+`UploadResponse` содержит `{url, key}`. Браузер сохраняет ссылки в `media_urls` при создании поста. Параметр `download=true` позволяет передать исходное имя файла при скачивании.
 
 ### Формат ошибок
 
-Все ошибки возвращаются в едином формате:
+Ошибки [AppError](../backend/src/errors.rs) возвращаются в едином формате.
 
 ```json
 {
@@ -767,6 +808,17 @@ function escapeHtml(str) {
 ---
 
 ## 12. База данных — схема
+
+Итоговая схема после применения [миграций](../backend/migrations). Диаграммы связей приведены в [разделе 9 UML](ARCHITECTURE_UML.md#9-данные-postgresql).
+
+| Миграция | Изменения |
+|---|---|
+| `0001_init.sql` | Пользователи, лента, веб-чат, уведомления, сессии и исходные ключи |
+| `0002_e2ee_devices.sql` | Устройства веб-чата, ключи, копии сообщений и пакеты истории. Удаляет `user_key_bundles` и пересоздаёт `one_time_pre_keys` |
+| `0003_mls_v1.sql` | Каталоги MLS, группы, участники, пакеты ключей и журнал событий |
+| `0004_mls_objects.sql` | Метаданные зашифрованных вложений |
+| `0005_mls_device_pairings.sql` | Сеансы привязки устройства |
+| `0006_mls_device_admission.sql` | Дополнительные устройства, их пакеты ключей, эпохи и приглашения |
 
 ```
 users
@@ -812,30 +864,48 @@ chat_members
   user_id UUID FK→users
   role VARCHAR(20)        -- 'admin' | 'member'
   joined_at TIMESTAMPTZ
+  last_read_message_id UUID FK→messages
+  last_read_at TIMESTAMPTZ
   PK(chat_id, user_id)
 
 messages
   id UUID PK
   chat_id UUID FK→chats
   sender_id UUID FK→users
-  encrypted_content TEXT  -- ciphertext (пока plaintext, см. костыли)
-  nonce TEXT              -- nonce для шифра
-  message_type VARCHAR(20)  -- 'text' | 'media' | 'system'
+  sender_device_id UUID FK→user_devices
+  encrypted_content TEXT  -- маркер 'e2ee' или открытый текст в тестовом режиме
+  nonce TEXT              -- пустая строка для маркера 'e2ee'
+  message_type VARCHAR(20)
   created_at TIMESTAMPTZ
 
-user_key_bundles          -- Заготовка для постоянных открытых ключей
-  user_id UUID PK FK→users
-  identity_key TEXT
-  signed_pre_key TEXT
-  signed_pre_key_signature TEXT
-  updated_at TIMESTAMPTZ
-
-one_time_pre_keys         -- Заготовка для одноразовых открытых ключей
+user_devices
   id UUID PK
   user_id UUID FK→users
+  device_name TEXT
+  identity_key, signed_pre_key, signed_pre_key_signature TEXT
+  is_verified BOOLEAN
+  created_at, last_seen_at TIMESTAMPTZ
+
+one_time_pre_keys
+  id UUID PK
+  device_id UUID FK→user_devices
   key_data TEXT
   used BOOLEAN
-  INDEX(user_id, used) WHERE used = FALSE
+  INDEX(device_id, used) WHERE used = FALSE
+
+message_device_ciphertexts
+  message_id UUID FK→messages
+  device_id UUID FK→user_devices
+  encrypted_content, nonce TEXT
+  PK(message_id, device_id)
+
+history_sync_packages
+  id UUID PK
+  user_id UUID FK→users
+  sender_device_id UUID FK→user_devices
+  recipient_device_id UUID UNIQUE FK→user_devices
+  ciphertext, nonce TEXT
+  created_at, expires_at TIMESTAMPTZ
 
 notifications
   id UUID PK
@@ -851,6 +921,21 @@ refresh_tokens
   token_hash TEXT         -- SHA-256 от токена
   expires_at TIMESTAMPTZ
   created_at TIMESTAMPTZ
+```
+
+Таблицы нативного чата связаны с `users` через идентификатор аккаунта. У MLS собственные устройства и журнал. В таблице ниже перечислены основные поля, полный набор ограничений задан в миграциях.
+
+| Таблица | Первичный ключ | Содержимое |
+|---|---|---|
+| `mls_directories` | `account_id` | Основное устройство и подписанный реестр `roster` |
+| `mls_groups` | `id` | Создатель, пара аккаунтов для DM, данные создания, позиция `head` и эпоха |
+| `mls_group_members` | `group_id, account_id` | Участники группы |
+| `mls_key_packages` | `account_id, reference` | Пакеты ключей основного устройства, срок действия и резервирование |
+| `mls_events` | `group_id, sequence` | Отправитель, `frame_id`, шифротекст, эпоха и данные добавления устройства |
+| `mls_objects` | `group_id, object_id` | Владелец, хеш и размер объекта. Сами байты хранятся в S3 |
+| `mls_device_pairings` | `account_id, session_id` | Срок действия, запрос и подтверждение привязки |
+| `mls_additional_devices` | `account_id` | Одно дополнительное устройство и его публикация |
+| `mls_device_packages` | `device_id, reference` | Пакеты ключей дополнительного устройства |
 
 ---
 
@@ -858,74 +943,103 @@ refresh_tokens
 
 ### Требования
 
-- [Rust](https://rustup.rs/) (stable, 1.75+)
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/)
-- [Node.js](https://nodejs.org/) 18+
-- [sqlx-cli](https://github.com/launchbadge/sqlx/tree/main/sqlx-cli) (опционально, для ручных миграций)
-
-```bash
-cargo install sqlx-cli --no-default-features --features rustls,postgres
-```
+- [Rust](https://rustup.rs/) stable и Cargo. Для [нативного клиента](../secure-client/Cargo.toml) указан минимум Rust 1.92. На Windows используйте MSVC с инструментами сборки C++ и Windows SDK.
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) с Linux-контейнерами или Docker Engine с Compose.
+- [Node.js](https://nodejs.org/) и npm. В CI используется Node.js 24, для Playwright требуется версия 20 или новее.
+- [sqlx-cli](https://github.com/launchbadge/sqlx/tree/main/sqlx-cli) нужен только для ручных операций с миграциями.
 
 ### Первый запуск
 
+Команды рассчитаны на локальную разработку. Откройте корень клонированного репозитория в двух терминалах. В корне нет общего `Cargo.toml`. Проекты `backend` и `secure-client` собираются отдельно, оба подключают `mls-wire` по относительному пути.
+
+**1. Подготовьте конфигурацию.** Если `backend/.env` уже есть, сравните его с [шаблоном](../backend/.env.example) и сохраните свои значения. Для новой копии выберите команду под свою оболочку и выполните её из корня проекта.
+
+**Git Bash, Linux и macOS**
+
 ```bash
-# 1. Клонировать репозиторий
-git clone <repo-url>
-cd SocialApp
+cp -n backend/.env.example backend/.env
+```
 
-# 2. Поднять инфраструктуру (PostgreSQL, Redis, MinIO, Elasticsearch)
-docker-compose up -d
+**PowerShell**
 
-# Убедиться что всё запустилось:
-docker-compose ps
+```powershell
+if (-not (Test-Path backend/.env)) { Copy-Item backend/.env.example backend/.env }
+```
 
-# 3. Запустить бэкенд (миграции применяются автоматически при старте)
+Создайте случайный ключ и вставьте результат в `JWT_SECRET` в `backend/.env`. Храните его только в локальном файле.
+
+```bash
+node -p "require('node:crypto').randomBytes(32).toString('hex')"
+```
+
+**2. Запустите инфраструктуру** из корня в первом терминале.
+
+```bash
+docker compose up -d postgres redis minio
+docker compose ps
+```
+
+Дождитесь готовности сервисов. Elasticsearch не нужен для текущих сценариев, но оставьте `ELASTICSEARCH_URL` в файле. Если меняли пароли или имена в Compose, проверьте [соответствие настроек](#5-инфраструктура).
+
+**3. Запустите бэкенд** в том же терминале. Рабочий каталог `backend` нужен, чтобы `dotenvy` нашёл `backend/.env`. При старте SQLx применит миграции.
+
+```bash
 cd backend
-cargo run
+cargo run --locked
+```
 
-# В соседнем терминале — фронтенд
+**4. Проверьте API** во втором терминале. Первый запрос должен вернуть `204 No Content`, второй — `false` при настройках из шаблона. В Windows PowerShell используйте `curl.exe`.
+
+```bash
+curl -i http://127.0.0.1:3000/api/health
+curl http://127.0.0.1:3000/api/messenger/mode
+```
+
+**5. Запустите фронтенд** из корня во втором терминале.
+
+```bash
 cd frontend
-npm install
+npm ci
+npm run copy-emoji
 npm run dev
 ```
 
-Приложение доступно по адресам:
-- Фронтенд: http://localhost:5173
-- Бэкенд API: http://localhost:3000/api
-- MinIO UI: http://localhost:9001 (логин: diffract_admin / diffract_secret)
-- Elasticsearch: http://localhost:9200
+Откройте [веб-приложение](http://localhost:5173) по адресу, который вывел Vite. Для повторного запуска с установленными зависимостями и подготовленными эмодзи достаточно `npm run dev`. [Консоль MinIO](http://127.0.0.1:9001) использует локальные значения `S3_ACCESS_KEY` и `S3_SECRET_KEY` из шаблона.
+
+Для [нативного MLS-клиента](#нативный-mls-клиент) нужен работающий бэкенд и зарегистрированный аккаунт. Vite для работы нативного клиента не требуется.
 
 ### Сброс базы данных
 
-Если нужно полностью пересоздать БД (например, после смены credentials или при конфликте миграций):
+Для обычной остановки завершите Vite и бэкенд через `Ctrl+C`, затем выполните `docker compose down` из корня. Именованные тома сохранятся.
 
-```bash
-docker-compose down -v   # -v удаляет все Docker volumes
-docker-compose up -d
-```
+> **Внимание.** Команда `docker compose down -v` удаляет тома этого проекта, включая данные PostgreSQL, Redis, MinIO и Elasticsearch. Используйте её только для полного сброса локального окружения. После сброса повторите запуск с шага 2.
 
 ### Тестирование чата с двумя аккаунтами
 
-1. Открыть http://localhost:5173 в обычном окне браузера → зарегистрировать `user1`
-2. Открыть http://localhost:5173 в режиме инкогнито → зарегистрировать `user2`
-3. В любом окне: **Chats → + New** → ввести username второго пользователя
-4. Писать сообщения — они появляются в реальном времени в обоих окнах
+1. Откройте [веб-приложение](http://localhost:5173) в обычном окне браузера и зарегистрируйте `user1`.
+2. Откройте тот же адрес в режиме инкогнито и зарегистрируйте `user2`.
+3. В первом окне выберите **Chats → + New → Direct**, введите `user2` и нажмите **Start**.
+4. Отправьте сообщение. Во втором окне откройте чат, ответьте и проверьте историю после обновления страницы.
 
 ### Автоматические сценарии Playwright
 
-Для прогона нужен Node.js 20 или новее и запущенный бэкенд с отдельной тестовой PostgreSQL, Redis и S3-совместимым бакетом. Тесты создают случайные аккаунты, чаты и объекты в этих хранилищах. Команды запускаются из каталога `frontend`.
+Используйте отдельную тестовую БД, Redis и S3-бакет. Тесты создают аккаунты, чаты и объекты. Команды ниже выполняются в `frontend` после `npm ci`. Если используете комплектный Chromium, один раз выполните `npx playwright install chromium`.
 
-```bash
-npm ci
-npx playwright install chromium
-npm run test:e2e
-```
+[В CI](../.github/workflows/staging.yml) два прогона. Настройка `PLAIN_WEB_CHAT` читается бэкендом при старте. После её изменения перезапустите бэкенд и проверьте `/api/messenger/mode`.
+
+| Прогон | Бэкенд | Команда в Git Bash |
+|---|---|---|
+| Основные сценарии | `PLAIN_WEB_CHAT=true` | `npm run test:e2e` |
+| Шифрование веб-чата | `PLAIN_WEB_CHAT=false` | `E2E_ENCRYPTED_WEB_CHAT=true npm run test:e2e -- encrypted-chat.spec.js` |
+
+Для второго прогона в PowerShell задайте `$env:E2E_ENCRYPTED_WEB_CHAT = "true"` и выполните `npm run test:e2e -- encrypted-chat.spec.js`. Без этого флага тесты шифрования пропускаются.
 
 Playwright сам запускает Vite на `127.0.0.1:4175` и копирует ресурсы эмодзи. По умолчанию Vite использует API на `127.0.0.1:3000`. Для другого адреса задать `DIFFRACT_API_ORIGIN`. При использовании уже запущенного фронтенда задать `E2E_BASE_URL` и заранее подготовить на нём ресурсы эмодзи. Установленный Chrome или Edge можно выбрать через `E2E_BROWSER_CHANNEL=chrome` или `E2E_BROWSER_CHANNEL=msedge`.
 
 | Сценарий | Что проверяется |
 |---|---|
+| Шифрование веб-чата | Получатель читает сообщение после перезагрузки. Запрос истории без `device_id` возвращает маркер `e2ee`. |
+| Устройства и ключи | Подтверждение второго устройства, перенос зашифрованной истории и проверка пароля при экспорте ключа восстановления. |
 | Личный чат и история | Создание одного чата на пару, доставка многострочного текста, история по страницам, непрочитанные и прочитанные сообщения, индикатор набора, копирование и удаление. |
 | Групповой чат | Валидация имени и состава, чипы участников, доставка группе, история после перезагрузки и отсутствие чата у постороннего аккаунта. |
 | Аккаунт и устройства | Регистрация, вход, выход, продление сессии, смена аккаунта, доставка в независимые браузерные профили и синхронизация после повторного входа. |
@@ -937,23 +1051,23 @@ Playwright сам запускает Vite на `127.0.0.1:4175` и копиру�
 
 ### Полезные команды
 
+Из корня проекта можно проверить Rust-пакеты без запуска серверов и посмотреть состояние локальных сервисов.
+
 ```bash
-# Посмотреть логи конкретного контейнера
-docker-compose logs -f postgres
-docker-compose logs -f elasticsearch
+cargo check --locked --manifest-path backend/Cargo.toml
+cargo check --locked --manifest-path secure-client/Cargo.toml
+docker compose logs -f postgres redis minio
+docker compose exec postgres psql -U diffract -d diffract
+```
 
-# Подключиться к PostgreSQL напрямую
-docker exec -it diffract-postgres psql -U diffract -d diffract
+Для ручной работы с миграциями и сборки бэкенда перейдите в каталог `backend`.
 
-# Применить миграции вручную (если нужно без перезапуска)
-cd backend
+```bash
+# Установка sqlx-cli нужна только один раз
+cargo install sqlx-cli --no-default-features --features rustls,postgres
+sqlx migrate info
 sqlx migrate run
-
-# Создать новую миграцию
-sqlx migrate add <name>
-
-# Сборка в релизном режиме
-cargo build --release
+cargo build --locked --release
 ```
 
 ---
@@ -1104,6 +1218,8 @@ pub async fn create_comment(
 
 ### Шаг 5 — `mod.rs`
 
+Пример роутера предполагает, что вы также добавили в `handlers.rs` обработчик `list_comments` для чтения через `CommentsRepo::get_for_post()`.
+
 ```rust
 pub mod handlers;
 pub mod models;
@@ -1168,13 +1284,15 @@ CREATE INDEX idx_comments_post ON comments (post_id, created_at ASC);
 
 Нативный клиент `secure-client` использует OpenMLS 0.9 и Rust-интерфейс egui. Он подключается к тому же аккаунту Diffract и ведёт отдельный журнал `/api/e2e/v1`. Доступны личные и групповые текстовые чаты с фиксированным составом, ручная проверка контактов по кодам, локальная история, доставка после офлайна и шифрование файлов до 8 МиБ. Если оба участника одновременно начнут личный чат, они попадут в одну проверенную MLS-группу. Сохранение файла проверяет каждый блок и конечный тег. Сервер получает только MLS-шифротекст, зашифрованные файлы и метаданные доставки. Названия файлов и их ключи передаются внутри MLS-сообщений. Закрытые ключи устройств хранятся локально. Отдельный приватный S3-бакет создаётся при первой загрузке.
 
-Бэкенд запускается как в разделе 13. Для локального клиента запустите команду из корня проекта.
+Запустите бэкенд по [инструкции](#13-быстрый-старт) и зарегистрируйте аккаунты в веб-приложении. В [secure-client](../secure-client/src/main.rs) по умолчанию выбран сервер `http://127.0.0.1:3000`. Его можно изменить в окне входа или через `DIFFRACT_API_URL`. Указывайте адрес без `/api`. HTTP разрешён только для `localhost` и петлевых IP-адресов, для остальных серверов нужен HTTPS.
+
+Запустите клиент из корня проекта.
 
 ```bash
 cargo run --locked --manifest-path secure-client/Cargo.toml
 ```
 
-Войдите на двух установках под разными аккаунтами. Каждый клиент создаст локальные ключи и опубликует открытые данные. Обменяйтесь кодами через независимый канал, подтвердите другого участника в каждом клиенте и примите приглашение в защищённый чат. Для группы каждый участник подтверждает остальные идентичности.
+Войдите на двух установках под разными аккаунтами. Каждый клиент создаст локальные ключи и опубликует открытые данные. Обменяйтесь кодами через независимый канал, подтвердите другого участника в каждом клиенте и примите приглашение в защищённый чат. Для группы каждый участник подтверждает остальные идентичности. В группе может быть до [8 аккаунтов](../mls-wire/src/lib.rs), включая создателя.
 
 Миграции `0003`–`0006` добавляют таблицы MLS. Миграция `0002_e2ee_devices.sql` по-прежнему описывает таблицы прежнего механизма шифрования веб-чата и его историю.
 
@@ -1203,6 +1321,8 @@ cargo test --locked --manifest-path secure-client/Cargo.toml -- --include-ignore
 
 ### 15.1. Граница защиты
 
+> Подразделы 15.1–15.7 описывают целевую архитектуру и критерии проверки. Реализованные сценарии и ограничения перечислены [выше](#нативный-mls-клиент), текущие маршруты — в [API Reference](#mls).
+
 **Цель.** Текст личных и групповых чатов, вложения, превью и резервные копии читаются только на устройствах, которым пользователи предоставили доступ. Перехват трафика и полный доступ к Axum, PostgreSQL, Redis, MinIO, журналам, почте восстановления и веб-деплою не должны давать ключей или возможность незаметно добавить серверное устройство к проверенной переписке.
 
 | В области защиты | Что остаётся доступно сервису |
@@ -1213,7 +1333,7 @@ cargo test --locked --manifest-path secure-client/Cargo.toml -- --include-ignore
 
 Лента, публичные профили и посты работают по прежней серверной модели. Закрытые поля вне переписки потребуют собственной схемы защиты. E2E не защищает от уже заражённого устройства, скриншотов получателя и раскрытия ключа резервной копии. Захваченный сервис может задерживать сообщения, отключать доставку, скрывать отзыв устройства или разным участникам показывать разные ветки истории. Защита от доступа через украденное устройство после отзыва начинается у конкретного отправителя, когда его клиент увидел отзыв и применил исключение из группы.
 
-**Клиент для защищённых чатов — устанавливаемый, с проверяемой подписью.** Для первого десктопного клиента можно переиспользовать интерфейс в Tauri и держать криптографию в локальном Rust-процессе. Интерфейс, обработчики сообщений и ресурсы входят в пакет. Сборка, подпись и цепочка обновлений отделены от инфраструктуры Diffract. Для первой установки пользователь получает пакет из доверенного магазина с проверенным издателем или из отдельного канала с независимо подтверждённым ключом издателя. Клиент проверяет подпись до установки и отклоняет откат на более старую версию. Обновляющий ключ хранится за пределами API, веб-хостинга и их CI-учёток. Окно чата не загружает удалённый HTML или код. Текст и форматирование выводятся через ограниченный набор безопасных элементов, файлы не открываются автоматически, сторонние ссылки и картинки не загружаются фоном. Обычная страница Vite годится для прототипа. При захвате её хостинга злоумышленник может заменить JavaScript и прочитать текст в браузере. [Подпись обновлений Tauri](https://v2.tauri.app/plugin/updater/#signing-updates) · [Модель подписанных обновлений TUF](https://theupdateframework.io/docs/metadata/)
+**Поставка клиента.** Текущий десктопный клиент использует egui. Для релиза требуется независимый канал распространения и проверка подписи. Интерфейс, обработчики сообщений и ресурсы входят в пакет. Сборка, подпись и цепочка обновлений отделены от инфраструктуры Diffract. Для первой установки пользователь получает пакет из доверенного магазина с проверенным издателем или из отдельного канала с независимо подтверждённым ключом издателя. Клиент проверяет подпись до установки и отклоняет откат на более старую версию. Обновляющий ключ хранится за пределами API, веб-хостинга и их CI-учёток. Окно чата не загружает удалённый HTML или код. Текст и форматирование выводятся через ограниченный набор безопасных элементов, файлы не открываются автоматически, сторонние ссылки и картинки не загружаются фоном. При захвате веб-хостинга злоумышленник может заменить JavaScript и прочитать текст в браузере. [Модель подписанных обновлений TUF](https://theupdateframework.io/docs/metadata/)
 
 ### 15.2. Протокол и ключи
 
@@ -1271,7 +1391,9 @@ cargo test --locked --manifest-path secure-client/Cargo.toml -- --include-ignore
 
 ### 15.6. Файлы, история и восстановление
 
-**Вложения.** До обращения в MinIO клиент создаёт новый ключ файла и шифрует поток через libsodium `crypto_secretstream_xchacha20poly1305`. Аутентифицированные данные каждого блока связывают версию, `group_id`, `file_id` и индекс блока. Клиент проверяет лимиты, порядок и обязательный завершающий тег. До полной проверки файла он не передаёт его внешнему приложению. Миниатюра, если есть, создаётся локально и получает собственный ключ. В зашифрованном сообщении лежит манифест с ключом, идентификатором объекта, заголовком потока, именем, MIME и ожидаемыми размерами. MinIO хранит только шифротекст в приватном бакете с короткими разрешениями на чтение и запись одного объекта. Штатный сервис выдаёт разрешение на чтение допущенным получателям файла по составу при публикации. Выход из группы прекращает доступ к новым объектам, отзыв устройства прекращает выдачу ему новых разрешений. Докачка использует те же уже зашифрованные блоки. Публикация сообщения происходит после подтверждения загрузки, неподтверждённые объекты очищаются по сроку хранения, учитывающему повтор отправки. [Потоковое шифрование libsodium](https://doc.libsodium.org/secret-key_cryptography/secretstream)
+**Вложения.** [Нативный клиент](../secure-client/src/attachment.rs) создаёт случайный ключ для каждого файла. Он шифрует блоки через `dryoc` (XChaCha20-Poly1305), связывает их с версией протокола, группой, файлом и порядковым номером. Перед сохранением клиент проверяет размер, порядок блоков и завершающий тег. Манифест с идентификатором, именем, размером и ключом файла передаётся внутри MLS-сообщения. Через [обработчики файлов](../backend/src/modules/mls/files.rs) сервер проверяет участие аккаунта в группе и передаёт шифротекст в приватный бакет.
+
+В плане остаются шифрование миниатюр с отдельными ключами, краткосрочные разрешения на операции с конкретным объектом, прекращение выдачи разрешений после отзыва устройства, докачка зашифрованных блоков и очистка неподтверждённых объектов.
 
 | Событие | Поведение |
 |---|---|
@@ -1293,7 +1415,7 @@ cargo test --locked --manifest-path secure-client/Cargo.toml -- --include-ignore
 | Приватный бакет MinIO | Зашифрованные файлы чата и архивы. Отдельная политика доступа от медиа ленты. Сервер и аналитика не получают содержимое, ключи, file preview или тексты через логи, ошибки и телеметрию. |
 | Локальное приложение | Подписанный пакет, OpenMLS, безопасное хранилище, очередь отправки, проверки членства, локальный поиск и локальный предпросмотр. |
 
-Предлагаемый транспорт `/api/e2e/v1`. Методы доставки публичных ключей не решают за клиента, каким ключам доверять.
+Префикс `/api/e2e/v1` уже используется. В таблице ниже приведены предложения по развитию протокола. В частности, единый `sync`, `ws-ticket` и разрешения `objects` пока не реализованы. Фактические [маршруты MLS](#mls) используют журналы групп и передачу файлов через бэкенд.
 
 | Вызов | Контракт |
 |---|---|
@@ -1303,8 +1425,8 @@ cargo test --locked --manifest-path secure-client/Cargo.toml -- --include-ignore
 | `GET sync?after=…`, `GET groups/{id}/events?after=…` | Устройство получает адресованные ему `Welcome`, уведомления об изменениях групп и непрерывные страницы групповых журналов. Уведомления заменяемы, последовательность проверяется по журналу. |
 | `POST ws-ticket`, `POST objects` | Выдаёт одноразовый билет на подключение или разрешение на операцию с одним объектом. Доступ к данным не зависит от того, успело ли устройство получить push или WS-сигнал. |
 
-1. Стабилизировать обычный чат. Для E2E ввести новый тип чата `mls_v1` с отдельным журналом и клиентом. Устаревший чат остаётся обычным. Переход создаёт новый защищённый чат с видимой границей истории. Старые сообщения не объявляются защищёнными задним числом. Ошибка шифрования, отсутствие ключей и старый клиент оставляют сообщение в черновике, автоматического перехода к открытому тексту нет.
-2. Сделать подписанный десктопный клиент и личные чаты с двумя проверенными устройствами, доставкой офлайн и журналом. Затем добавить несколько устройств, передачу управления, отзыв и группы. Файлы и перенос истории включать после прохождения сценариев разрыва доставки. Резервный архив и автоматическая проверка ключей — следующие задачи, их отсутствие видно пользователю.
+1. Сохранить разделение истории веб-чата и MLS. При переходе между клиентами показывать, к какому чату относится история. При ошибке шифрования сохранять черновик и исключить автоматический переход к открытому тексту.
+2. Организовать подписанную поставку десктопного клиента. Расширить поддержку устройств, добавить передачу управления, отзыв и изменение состава групп. Для переноса истории и резервного архива проверить сценарии разрыва доставки.
 3. Перед заявлением о защите при полном доступе к серверам проверить интеграцию реальным клиентом. Обязательные сценарии перечислены ниже. Отдельная проверка нужна для связывания ключа с аккаунтом, полномочий Commit, доверенного источника клиента и сохранения состояния.
 
 | Проверка | Ожидаемый результат |
@@ -1326,15 +1448,16 @@ cargo test --locked --manifest-path secure-client/Cargo.toml -- --include-ignore
 ### Итерация 1 — Стабилизация (сделать сейчас)
 
 - [ ] **Уведомления из других модулей** — вызывать `NotificationsRepo::create()` при лайке, follow, новом сообщении
-- [ ] **N+1 в ленте** — заменить отдельный SELECT автора на JOIN в `PostsRepo::feed()`
+- [ ] **N+1 в ленте** — получать автора и состояние лайка вместе с постами в `PostsRepo::feed()`
 - [ ] **N+1 в чатах** — заменить отдельные SELECT участников на батчевый `WHERE id = ANY($1)`
 - [ ] **CORS** — ограничить `allow_origin` до `diffract.ru` через конфиг вместо `Any`
 
 ### Итерация 2 — Фичи мессенджера
 
 - [ ] **Безопасная WS-аутентификация** — токен первым сообщением, не в URL
-- [ ] **E2E шифрование** — подписанный клиент, MLS и отдельный журнал защищённых чатов ([раздел 15](#15-план-реализации-e2e-шифрования)).
-- [ ] **Групповые чаты через UI** — форма создания с множественным выбором участников
+- [x] **MLS** — нативный клиент, отдельный журнал, зашифрованные файлы и привязка второго устройства
+- [ ] **Развитие MLS** — подпись поставки клиента, отзыв устройств, перенос истории и резервный архив ([раздел 15](#15-план-реализации-e2e-шифрования))
+- [x] **Групповые чаты через UI** — форма создания с множественным выбором участников
 - [ ] **Индикатор онлайн** — `ConnectionHub::is_online()` уже есть, нужен эндпоинт и UI
 
 ### Итерация 3 — Социальные функции
@@ -1352,16 +1475,15 @@ cargo test --locked --manifest-path secure-client/Cargo.toml -- --include-ignore
 
 ### Итерация 5 — Качество и масштабирование
 
-- [ ] **Rate limiting** — подключить `tower_http::limit` middleware, лимиты по IP и по user_id
+- [ ] **Rate limiting** — ограничить частоту запросов по IP и идентификатору пользователя
 - [ ] **Верификация email** — отправка кода, подтверждение, поле `is_verified`
 - [ ] **Блокировки пользователей** — таблица `blocks`, фильтрация в ленте и мессенджере
 - [ ] **Алгоритмическая лента** — скоринг постов через Redis Sorted Sets (лайки × вес + свежесть)
-- [ ] **Замена Redis pub/sub для WS** — текущий `ConnectionHub` работает в памяти одного процесса; при горизонтальном масштабировании нужен Redis pub/sub для рассылки между инстансами
+- [ ] **Redis Pub/Sub для WS** — при масштабировании добавить рассылку между экземплярами бэкенда. Сейчас `ConnectionHub` работает в памяти одного процесса
 
 ### Итерация 6 — Деплой
 
-- [ ] **Dockerfile** для бэкенда (multi-stage: builder → slim runtime)
-- [ ] **Nginx** как reverse proxy + SSL termination
-- [ ] **GitHub Actions** CI/CD — сборка, тесты, деплой
+- [x] **Dockerfile** — упаковка собранного в CI бэкенда и фронтенда в два образа
+- [x] **Caddy** — раздача фронтенда, обратный прокси и HTTPS на [стенде](../deploy/staging/README.md)
+- [x] **GitHub Actions** — сборка и тестирование при pull request и push в `main`, деплой после успешных проверок при push в `main` с настроенным окружением `staging`
 - [ ] **Мониторинг** — Prometheus + Grafana или аналог
-```

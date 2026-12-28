@@ -5,6 +5,7 @@ import {
   expect,
   messages,
   openChat,
+  openEditorLibrary,
   reloadSignedIn,
   showChats,
   test,
@@ -28,7 +29,7 @@ async function openSaved(page) {
 }
 
 async function openNarrowCode(page) {
-  await button(page, "Plugins").click();
+  await openEditorLibrary(page);
   await expect(code(page)).toBeInViewport();
   await expect(code(page)).toBeEditable();
   await button(page, "Plugins").click();
@@ -63,6 +64,7 @@ test("saved chat is pinned, private, unique and shared between the owner's devic
   await openChat(page, peer.username);
   await expect(messages(page)).toHaveCount(0);
   await expect(button(page, "Plugins")).toHaveCount(0);
+  await expect(button(page, "Code editor")).toHaveCount(0);
   await createDirectChat(page, { ...owner, displayName: saved });
   await expect(chatItem(page, saved)).toHaveCount(1);
   await expect(output(page).locator("body")).toHaveText("Private note");
@@ -79,7 +81,7 @@ test("one saved document combines three templates, previews and survives reload"
   await openSaved(page);
   await composer(page).fill("свет");
   await composer(page).press("ControlOrMeta+a");
-  await button(page, "Plugins").click();
+  await openEditorLibrary(page);
   await openAdded(page, "Волна");
   await page.locator('input[type="range"]').first().press("End");
   await button(page, "Apply").click();
@@ -152,7 +154,7 @@ async function framePixel(frame) {
 test("saving a composed counter as a template preserves independent nested contexts", async ({ app }) => {
   const page = await app.newPage(await app.createAccount("nested"));
   await openSaved(page);
-  await button(page, "Plugins").click();
+  await openEditorLibrary(page);
   await openAdded(page, "Счётчик");
   await button(page, "Apply").click();
   await button(page, "Plugins").click();
@@ -240,7 +242,7 @@ test("source tabs, sandbox boundaries and literal text in a narrow viewport", as
   await button(page, "Send").click();
   await expect(output(page).locator("body")).toHaveText(literal);
   await expect(output(page).locator("body")).toContainText(literal, { useInnerText: true });
-  await button(page, "Plugins").click();
+  await openEditorLibrary(page);
   await expect(code(page)).toBeInViewport();
   await expect(code(page)).toBeEditable();
   await expect(page.locator(".plugin-library")).toBeInViewport({ ratio: 0.99 });
@@ -477,7 +479,7 @@ test("a server template applies once, escapes text and remains editable as sourc
   await expect(messages(page)).toHaveCount(0);
   await reloadSignedIn(page);
   await openSaved(page);
-  await button(page, "Plugins").click();
+  await openEditorLibrary(page, { restored: true });
   await button(page, "Курсив").click();
   await page.locator('.uniform input[type="text"]').fill("<strong>Привет</strong>");
   await button(page, "Apply").click();

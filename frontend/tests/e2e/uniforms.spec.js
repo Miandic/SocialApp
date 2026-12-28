@@ -1,4 +1,4 @@
-import { expect, test, openChat, showChats } from "./fixtures.js";
+import { expect, test, openChat, openEditorLibrary, showChats } from "./fixtures.js";
 import { applyTemplate, describeTemplate } from "../../src/plugins/templates.js";
 import { referenceIssue, schemaError, validValue } from "../../src/plugins/uniforms.js";
 
@@ -58,7 +58,7 @@ test("insertion formats data once, keeps JS types and handles legacy schema valu
 async function library(page) {
   await showChats(page);
   await openChat(page, "Saved Messages");
-  await button(page, "Plugins").click();
+  await openEditorLibrary(page);
 }
 
 async function startPlugin(page, name) {

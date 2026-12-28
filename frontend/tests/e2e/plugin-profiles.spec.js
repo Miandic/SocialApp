@@ -1,4 +1,4 @@
-import { expect, test, pluginApi, openChat, showChats } from "./fixtures.js";
+import { expect, test, pluginApi, openChat, openEditorLibrary, showChats } from "./fixtures.js";
 
 const release = {
   name: "Label",
@@ -138,7 +138,7 @@ test("the library links to the starter author's profile", async ({ app }) => {
   const page = await app.newPage(await app.createAccount("starter"));
   await showChats(page);
   await openChat(page, "Saved Messages");
-  await button(page, "Plugins").click();
+  await openEditorLibrary(page);
   await button(page, "Added").click();
   await button(page, "Волна").click({ button: "right" });
   await page.getByRole("link", { name: "Plugin page" }).click();

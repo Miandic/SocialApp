@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { test, expect, showChats, openChat, reloadSignedIn, pluginApi as api } from "./fixtures.js";
+import { test, expect, showChats, openChat, openEditorLibrary, reloadSignedIn, pluginApi as api } from "./fixtures.js";
 
 const sample = {
   name: "Своя радуга",
@@ -154,8 +154,7 @@ async function openActions(page, name) {
 async function library(page) {
   await showChats(page);
   await openChat(page, "Saved Messages");
-  await button(page, "Plugins").click();
-  await expect(page.locator(".plugin-library")).toBeVisible();
+  await openEditorLibrary(page);
 }
 
 test("the selected version controls the uniform names, types and defaults in the library", async ({
@@ -381,7 +380,7 @@ test("one grid opens settings on click and keeps actions in an accessible contex
   await expect(button(popup(page), "Stable (v1)")).toBeVisible();
   await expect(button(popup(page), "Configure insertion")).toBeVisible();
   await expect(button(page, "Delete plugin")).toHaveCount(0);
-  await page.locator(".plugin-heading h3").click();
+  await page.locator(".plugin-library").getByRole("tab", { name: "Plugins" }).click();
   await expect(popup(page)).toHaveCount(0);
   await button(page, "Mine").click();
   await saved.click();
@@ -449,7 +448,7 @@ test("draft editing, stability and manual upgrades sync between devices without 
   await button(second, "Send").click();
   const sent = second.frameLocator(".message iframe").locator("b");
   await expect(sent).toHaveText("Первая");
-  await button(second, "Plugins").click();
+  await openEditorLibrary(second, { restored: true });
   await button(second, "Recent").click();
   await expect(button(second, "Тест")).toBeVisible();
   await openActions(second, "Тест");
@@ -509,7 +508,7 @@ test("Latest and Stable resolve to an exact version even when a new stable relea
   await button(page, "Send").click();
   const output = page.frameLocator(".message iframe").locator("b");
   await expect(output).toHaveText("v4");
-  await button(page, "Plugins").click();
+  await openEditorLibrary(page, { restored: true });
   await openActions(page, sample.name);
   await owner("PUT", path, release(6));
   await expect(button(page, "Stable (v6)")).toHaveAttribute("aria-pressed", "false");

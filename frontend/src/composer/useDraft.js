@@ -4,8 +4,8 @@ import { selectionIn } from "./editor.js";
 
 // A send can finish while its conversation is closed or has already reopened.
 // Keep the lock and the result with the draft, independent of the current view.
-function createSlot(post) {
-  let state = { draft: null, applyDefault: !post, sending: false };
+function createSlot() {
+  let state = { draft: null, sending: false };
   const listeners = new Set();
   return {
     read: () => state,
@@ -30,12 +30,12 @@ function createSlot(post) {
 
 export function useDraft(chatId) {
   const { drafts } = useSession();
-  const [slot] = useState(() => drafts.get(chatId) ?? createSlot(!chatId));
+  const [slot] = useState(() => drafts.get(chatId) ?? createSlot());
   useLayoutEffect(() => {
     drafts.set(chatId, slot);
   }, [drafts, chatId, slot]);
-  const { draft, sending, applyDefault } = useSyncExternalStore(slot.subscribe, slot.read);
-  return { slot, draft, sending, applyDefault, setDraft: (value) => slot.setDraft(value) };
+  const { draft, sending } = useSyncExternalStore(slot.subscribe, slot.read);
+  return { slot, draft, sending, setDraft: (value) => slot.setDraft(value) };
 }
 
 // Preserve the actual editable nodes (including emoji and styled text). A live

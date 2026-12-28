@@ -99,6 +99,7 @@ test("selected markup and combined effects survive editing, preview, sending and
   await composer(page).fill(sample);
   await composer(page).press("ControlOrMeta+a");
   await expect(page.locator("#fmt-menu")).toHaveCount(0);
+  await button(page, "Code editor").click();
   await apply(page, "Жирный");
   for (const name of animated) {
     await code(page).press("ControlOrMeta+a");
@@ -156,6 +157,7 @@ test("the typography modifiers compose through the same library workflow", async
   await saved(page);
   await composer(page).fill("Текст");
   await composer(page).press("ControlOrMeta+a");
+  await button(page, "Code editor").click();
   await apply(page, "Жирный");
   for (const name of ["Подчёркнутый", "Зачёркнутый", "Шрифт", "Цвет текста", "Размер текста"]) {
     await code(page).press("ControlOrMeta+a");
@@ -182,6 +184,7 @@ test("a modifier wraps a multiline selection inside an animated quick draft", as
   await composer(page).press("Shift+Enter");
   await page.keyboard.insertText("c & d");
   await composer(page).press("ControlOrMeta+a");
+  await button(page, "Code editor").click();
   await apply(page, "Подчёркнутый");
   await button(page, "Send").click();
   const selection = messages(page).frameLocator("iframe").locator("u");

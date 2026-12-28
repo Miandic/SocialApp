@@ -1,4 +1,4 @@
-import { composer, createDirectChat, expect, openChat, showChats, test } from "./fixtures.js";
+import { composer, createDirectChat, expect, openChat, openEditorLibrary, showChats, test } from "./fixtures.js";
 
 const saved = "Saved Messages";
 const button = (page, name) => page.getByRole("button", { name, exact: true });
@@ -64,7 +64,7 @@ test("sticker changes survive cancelled navigation and browser back", async ({ a
   const page = await app.newPage(await app.createAccount("guard"));
   await showChats(page);
   await openChat(page, saved);
-  await button(page, "Plugins").click();
+  await openEditorLibrary(page);
   await button(page, "Create sticker").click();
   const name = page.getByLabel("Title", { exact: true });
   await name.fill("Unsaved sticker");

@@ -1,4 +1,4 @@
-import { composer, expect, openChat, showChats, test } from "./fixtures.js";
+import { composer, createDirectChat, expect, openChat, openEditorLibrary, showChats, test } from "./fixtures.js";
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const phone = { isMobile: true, hasTouch: true, viewport: { width: 443, height: 992 } };
@@ -15,47 +15,95 @@ async function expectAnchored(page) {
 }
 
 for (const chat of [true, false]) {
-  test(`emoji stays by the button and preserves edited ${chat ? "messages" : "posts"}`, async ({ app }) => {
-    const page = await app.newPage(await app.createAccount("emojiux"), phone);
+  const target = chat ? "messages" : "posts";
+  test(`emoji popup stays anchored when resizing quick ${target}`, async ({ app }) => {
+    const page = await app.newPage(await app.createAccount("popup"), chat ? phone : {});
     if (chat) {
-      await showChats(page);
-      await openChat(page, "Saved Messages");
-    }
-    await (chat ? composer(page) : page.locator("#post-content")).fill("hello");
-    await button(page, "Plugins").tap();
-    const code = page.locator(".cm-content");
-    await expect(code).toBeFocused();
-    await code.press("End");
-    await page.keyboard.insertText("!");
-    await button(page, "Added").tap();
-    const toggle = page.locator("#emoji-btn");
-    const counter = button(page, "Счётчик");
-    await counter.scrollIntoViewIfNeeded();
-    const label = counter.locator("strong");
-    expect(await label.evaluate(node => node.clientHeight >= node.scrollHeight)).toBe(true);
-    await expect(toggle).toBeInViewport({ ratio: 1 });
-    await button(page, "Plugins").tap();
-    await button(page, "Plugins").tap();
-    await expect(counter).toBeInViewport();
-    await expect(toggle).toBeInViewport({ ratio: 1 });
-    await toggle.tap();
+      await createDirectChat(page, await app.createAccount("peer"));
+      await page.locator("#emoji-btn").tap();
+    } else await page.locator("#emoji-btn").click();
     await expectAnchored(page);
-    await page.setViewportSize({ width: 390, height: 410 });
-    await expect(toggle).toBeInViewport();
+    await page.setViewportSize({ width: chat ? 390 : 1100, height: chat ? 410 : 650 });
     await expectAnchored(page);
-    await page.goBack();
+    await page.locator("#emoji-dock-close").click();
     await expect(page.locator("#emoji-dock")).toBeHidden();
-    await expect(page.locator(".plugin-library")).toBeVisible();
-    await expect(page.locator("#quick-plugin")).toBeVisible();
-    await toggle.tap();
-    await page.locator("#emoji-dock .emoji-cell").first().tap();
-    await expect(code).toHaveText("hello!😀");
-    await expect(code).toBeFocused();
-    await button(page, "Plugins").tap();
-    await page.locator("#quick-plugin").selectOption({ index: 1 });
-    await expect(page.locator(".toast")).toContainText("next text");
-    await expect(code).toHaveText("hello!😀");
   });
+
+  for (const mobile of [true, false]) {
+    const device = mobile ? "phone" : "desktop";
+    test(`${device} ${target} preserve selection across library tabs and insert emoji repeatedly`, async ({ app }) => {
+      const options = mobile ? phone : { viewport: { width: 1440, height: 900 } };
+      const page = await app.newPage(await app.createAccount("emojiux"), options);
+      const activate = (control) => mobile ? control.tap() : control.click();
+      if (chat) {
+        await showChats(page);
+        await openChat(page, "Saved Messages");
+      }
+      await (chat ? composer(page) : page.locator("#post-content")).fill("hello");
+      await openEditorLibrary(page, { touch: mobile });
+      const code = page.locator(".cm-content");
+      const panel = page.locator(".plugin-library");
+      const tabs = panel.getByRole("tablist", { name: "Emoji and plugins" });
+      const plugins = tabs.getByRole("tab", { name: "Plugins", exact: true });
+      const emoji = tabs.getByRole("tab", { name: "Emoji", exact: true });
+      await expect(code).toBeFocused();
+      await expect(tabs.getByRole("tab")).toHaveText(["Emoji", "Plugins"]);
+      await expect(panel.getByRole("tabpanel", { name: "Plugins" })).toBeVisible();
+      await expect(plugins).toHaveAttribute("aria-selected", "true");
+      await expect(emoji).toHaveAttribute("aria-selected", "false");
+      await expect(page.locator(".quick-tools, #quick-plugin, #emoji-btn")).toHaveCount(0);
+      await expect(panel.locator("#emoji-search")).toHaveCount(0);
+      await code.press("End");
+      await page.keyboard.insertText("!");
+      await activate(button(panel, "Added"));
+      if (mobile) {
+        const counter = button(panel, "Счётчик");
+        await counter.scrollIntoViewIfNeeded();
+        const label = counter.locator("strong");
+        expect(await label.evaluate(node => node.clientHeight >= node.scrollHeight)).toBe(true);
+        await expect(emoji).toBeInViewport({ ratio: 1 });
+        await button(page, "Plugins").tap();
+        await button(page, "Plugins").tap();
+        await expect(counter).toBeInViewport();
+        await expect(emoji).toBeInViewport({ ratio: 1 });
+      }
+
+      await code.press("End");
+      await code.press("ArrowLeft");
+      await code.press("Shift+ArrowLeft");
+      await activate(emoji);
+      await expect(emoji).toHaveAttribute("aria-selected", "true");
+      await expect(plugins).toHaveAttribute("aria-selected", "false");
+      await expect(panel.locator(".plugin-grid")).toBeHidden();
+      if (mobile) await plugins.tap();
+      else {
+        await emoji.press("ArrowRight");
+        await expect(plugins).toBeFocused();
+      }
+      await expect(button(panel, "Added")).toHaveAttribute("aria-pressed", "true");
+      await expect(code).toHaveText("hello!");
+      await activate(emoji);
+      await expect(panel.getByRole("tabpanel", { name: "Emoji" })).toBeVisible();
+      await activate(panel.locator('.emoji-tab[data-cat="1"]'));
+      await expect(panel.locator('.emoji-section[data-section="1"] .emoji-cell').first()).toBeInViewport();
+      const search = panel.locator("#emoji-search");
+      await search.fill("grinning");
+      await activate(panel.locator('.emoji-cell[data-emoji="😀"]'));
+      await expect(code).toHaveText("hell😀!");
+      await expect(code).toBeFocused();
+      await expect(search).toBeInViewport();
+      await search.fill("😄");
+      await activate(panel.locator('.emoji-cell[data-emoji="😄"]'));
+      await expect(code).toHaveText("hell😀😄!");
+      await expect(code).toBeFocused();
+      await expect(emoji).toHaveAttribute("aria-selected", "true");
+      await expect(page.locator("#emoji-dock, #emoji-hover-popup, #emoji-btn, #quick-plugin")).toHaveCount(0);
+      if (mobile) await page.goBack();
+      else await page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+      await expect(code).toHaveText("hell😀😄!");
+    });
+  }
 }
 
 test("a first emoji keeps focus and diagnostics fit above the phone keyboard", async ({ app }) => {
@@ -65,13 +113,15 @@ test("a first emoji keeps focus and diagnostics fit above the phone keyboard", a
   await page.locator("#language").selectOption("ru");
   await button(page, "Чаты").tap();
   await page.locator(".chat-item[data-saved=true]").tap();
+  await button(page, "Редактор кода").tap();
   await button(page, "Плагины").tap();
-  await page.locator("#emoji-btn").tap();
-  await page.locator('#emoji-dock [data-emoji="😀"]').tap();
+  await page.getByRole("tab", { name: "Эмодзи" }).tap();
+  await page.locator('.plugin-library [data-emoji="😀"]').tap();
   const code = page.locator(".cm-content");
   await expect(code).toBeFocused();
   await page.keyboard.insertText(" Привет");
   await expect(code).toHaveText("😀 Привет");
+  await button(page, "Плагины").tap();
   await page.setViewportSize({ width: 320, height: 320 });
   await page.getByRole("tab", { name: "JavaScript" }).tap();
   await page.keyboard.insertText("const button = ");
@@ -95,7 +145,7 @@ test("Escape and outside clicks close emoji. Escape closes New Chat without leav
   await trigger.click();
   await composer(page).click();
   await expect(page.locator("#emoji-dock")).toBeHidden();
-  await button(page, "Plugins").click();
+  await openEditorLibrary(page);
   await button(page, "+ New").click();
   await button(page, "Group").click();
   await page.keyboard.press("Escape");
@@ -117,6 +167,9 @@ test("switching locale preserves drafts and lays out a narrow profile", async ({
   expect(name.width).toBeGreaterThan(150);
   await button(page, "Лента").tap();
   await expect(page.locator("#post-content")).toHaveText("Отзыв");
+  await expect(button(page, "Опубликовать")).toBeInViewport({ ratio: 1 });
+  expect((await page.locator("#post-content").boundingBox()).width).toBeGreaterThan(150);
+  await button(page, "Редактор кода").tap();
   await button(page, "Плагины").tap();
   await expect(button(page, "Добавленные")).toBeVisible();
   await expect(button(page, "Предпросмотр")).toBeVisible();

@@ -16,9 +16,9 @@ test("profile edits, following, feed visibility and post actions work across acc
   await author.locator('header nav [data-page="feed"]').click();
   await author.getByRole("textbox", { name: "Write a post" }).fill(text);
   await author.getByRole("button", { name: "Post", exact: true }).click();
-  const authorCard = author.locator(".post-card").filter({ hasText: text });
+  const authorCard = author.locator(".post-card");
   const readerCard = reader.locator(".post-card").filter({ hasText: text });
-  await expect(authorCard).toBeVisible();
+  await expect(authorCard.frameLocator("iframe").locator("body")).toHaveText(text);
   await expect(readerCard).toHaveCount(0);
 
   await createDirectChat(reader, { ...owner, username: owner.username, displayName: "Updated display name" });
@@ -60,10 +60,10 @@ test("a feed refresh keeps a newer like and its keyboard focus", async ({ app })
   const page = await app.newPage(await app.createAccount("feed_like"));
   const draft = page.getByRole("textbox", { name: "Write a post" });
   const publish = page.getByRole("button", { name: "Post", exact: true });
-  const firstPost = page.locator(".post-card").filter({ hasText: "First post in the feed" });
+  const firstPost = page.locator(".post-card").last();
   await draft.fill("First post in the feed");
   await publish.click();
-  await expect(firstPost).toBeVisible();
+  await expect(firstPost.frameLocator("iframe").locator("body")).toHaveText("First post in the feed");
 
   const snapshotReady = Promise.withResolvers();
   const releaseSnapshot = Promise.withResolvers();
@@ -96,8 +96,10 @@ test("a feed refresh keeps a newer like and its keyboard focus", async ({ app })
   await expect(like).toBeFocused();
 });
 
-test("retry keeps the text draft and sends no separate attachments", async ({ app }) => {
+test("without a default plugin retry keeps the text draft and sends no separate attachments", async ({ app }) => {
   const page = await app.newPage(await app.createAccount("post_retry"));
+  await page.route("**/api/plugins/default", (route) => route.fulfill({ status: 204 }));
+  await reloadSignedIn(page);
   const draft = page.getByRole("textbox", { name: "Write a post" });
   const publish = page.getByRole("button", { name: "Post", exact: true });
   await expect(page.locator('#post-form input[type="file"], #post-attach')).toHaveCount(0);

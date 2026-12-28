@@ -21,7 +21,7 @@
 .chat-input .chat-input-field { min-width: 0; }
 
 .plugin-icon, .plugin-toggle, .source-open,
-.source-tabs button, .preview-tab {
+.source-tabs button, .library-tabs button, .preview-tab {
   border: 0;
   background: transparent;
   cursor: pointer;
@@ -49,6 +49,14 @@
   color: var(--interactive-text);
   font: 600 14px monospace;
 }
+/* Balance the space inside the icons with the gaps next to the field and submit button. */
+:is(.post-composer:not([hidden]), .chat-input:has(.source-open)) { column-gap: 5px; }
+.emoji-btn:has(+ .source-open) {
+  display: grid;
+  place-items: center;
+  margin-inline-start: 2px;
+}
+:is(.post-composer, .chat-input) .source-open { margin-inline-end: 7px; }
 .plugin-icon:hover, .source-open:hover, .plugin-toggle:hover,
 .plugin-toggle[aria-expanded=true] { color: white; background: var(--action-fill); }
 .plugin-heading, .template-actions, .discard-source, .document-actions, .source-tabs {
@@ -240,12 +248,37 @@
   overscroll-behavior: contain;
   font-size: 14px;
 }
-/* Restoring the list position must leave the tabs and quick tools in view. */
-.plugin-library:has(.library-filters) {
+/* The two tabs share one frame. Only the cards or emoji grid should scroll. */
+.plugin-library:has(.library-tabs), .library-content, .emoji-panel {
   display: flex;
   flex-direction: column;
 }
-.plugin-library :is(.library-filters, .quick-tools) { flex: none; }
+.plugin-library:has(.library-tabs) {
+  container: library / size;
+  padding-top: 0;
+}
+.library-tabs {
+  display: flex;
+  flex: none;
+  border-bottom: 1px solid var(--border);
+}
+.library-tabs button {
+  flex: 1;
+  min-height: 42px;
+  font-weight: 600;
+  border-bottom: 2px solid transparent;
+}
+.library-tabs button:hover { color: var(--text); }
+.library-tabs [aria-selected=true] { border-bottom-color: var(--accent); color: var(--interactive-text); }
+.library-content, .emoji-panel {
+  flex: 1;
+  min-height: 0;
+}
+.emoji-panel .emoji-dock-header { padding-inline: 0; }
+.emoji-panel .emoji-search-wrap { padding-inline: 0; }
+.emoji-panel .emoji-dock-body { padding-inline: 0; overflow-y: auto; }
+.emoji-panel .emoji-section-grid { grid-template-columns: repeat(auto-fill, minmax(32px, 1fr)); }
+.plugin-library .library-filters { flex: none; }
 .plugin-library .plugin-grid {
   min-height: 0;
   grid-auto-rows: max-content;
@@ -362,7 +395,6 @@
 .library-filters {
   justify-content: space-between;
   margin: 6px 0 12px;
-  border-bottom: 1px solid var(--border);
   gap: 2px;
 }
 .library-filters button, .library-link,
@@ -383,16 +415,10 @@
   line-height: 18px;
   font-size: 13px;
   color: #b1b1c1;
-  border-radius: 0;
-  border-bottom: 2px solid transparent;
   padding: 8px 4px;
 }
 .library-filters button:nth-last-child(-n+2) { font-size: 18px; }
-.library-filters [aria-pressed=true] {
-  color: #e0e5ff;
-  border-bottom-color: var(--accent);
-}
-.version-choice[aria-pressed=true] {
+.library-filters [aria-pressed=true], .version-choice[aria-pressed=true] {
   background: #292946;
   color: #dbdfff;
 }
@@ -653,6 +679,7 @@
   }
   .plugin-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .plugin-library .plugin-grid { scroll-snap-type: y proximity; }
+  .plugin-library:has(.library-tabs) { height: 300px; }
   .plugin-library .plugin-card { scroll-snap-align: start; gap: 4px; }
   .plugin-library p { margin: 6px 0; }
   .plugin-card { min-height: 84px; padding: 6px 3px; }
@@ -664,8 +691,8 @@
   .plugin-library { padding-inline: 10px; }
   .plugin-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
   .plugin-card strong { -webkit-line-clamp: 3; }
-  .chat-input:has(.plugin-toggle) { gap: 4px; }
-  .chat-input:has(.plugin-toggle) .btn { padding-inline: 9px; }
+  .post-composer:not([hidden]) { row-gap: 4px; }
+  .chat-input:has(.source-open) .btn { padding-inline: 9px; }
   .document-actions { gap: 5px; padding: 0 6px; }
   .preview-tab { padding-inline: 8px; font-size: 13px; }
   .source-tabs [role=tab] { padding-inline: 8px; }
@@ -675,36 +702,37 @@
   .plugin-code .source-tabs { padding-inline: 4px; }
   .plugin-code .source-tabs [role=tab] { padding-inline: 6px; font-size: 13px; }
   .plugin-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .chat-input:has(.plugin-toggle) .chat-input-field { padding-inline: 6px; }
+  .chat-input:has(.source-open) .chat-input-field, #post-content { padding-inline: 6px; }
 }
 
-.quick-tools {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 8px;
-  margin: 6px 0 10px;
-}
-.quick-tools .form-group { margin: 0; }
-.quick-tools .post-default { grid-column: 1 / -1; grid-row: 2; font-size: 13px; }
-.quick-tools .emoji-btn { width: 40px; height: 40px; }
-.quick-tools select {
-  width: 100%;
-  padding: 9px;
-  font-size: 16px;
-  color: var(--text);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+/* Keep a full row within reach when a keyboard shortens the panel. */
+@container library (height < 195px) {
+  .library-tabs button { min-height: 32px; }
+  .plugin-library .library-filters { margin: 4px 0; }
+  .plugin-library .plugin-grid { scroll-snap-type: y mandatory; }
+  .plugin-grid .plugin-card { min-height: 52px; padding: 4px; gap: 2px; justify-content: center; }
+  .plugin-grid .plugin-card span { display: none; }
+  .emoji-panel .emoji-dock-header { padding-block: 0; border: 0; }
+  .emoji-panel .emoji-search-wrap { padding-block: 2px; }
+  .emoji-panel .emoji-dock-body { padding-top: 0; }
+  .emoji-panel .emoji-section-label { display: none; }
+  .emoji-panel .emoji-no-results { padding: 6px; }
 }
 
 @media (max-width: 700px), (max-width: 959px) and (max-height: 640px) {
-  .chat-input:has(.plugin-toggle) .emoji-btn,
-  .post-composer .emoji-btn, .post-composer .post-default, .source-open { display: none; }
   #post-content { flex-basis: 0; min-height: 40px; }
   .post-composer { padding: 8px; }
+  :is(.post-composer:not([hidden]), .chat-input:has(.source-open)) { column-gap: 0; }
+  .emoji-btn:has(+ .source-open) { margin-inline-start: calc((var(--source-button-size) - 26px) / 2); }
+  :is(.post-composer, .chat-input) .source-open { margin-inline-end: calc((var(--source-button-size) - 20px) / 2); }
   .chat-input-field { font-size: 16px; max-height: min(160px, 36dvh); }
   .plugin-toggle { width: 38px; height: 38px; }
+  .source-open, .emoji-btn:has(+ .source-open) {
+    --source-button-size: clamp(32px, 10vw, 38px);
+    width: var(--source-button-size);
+    height: 38px;
+    align-self: center;
+  }
   #app:has(.chat-layout) { height: var(--visible-height, 100dvh); }
   /* The keyboard may resize only the visual viewport, leaving media queries unchanged. */
   #app:has(.document-workspace[data-expanded=false]):not(:has(.plugin-page)) {
@@ -782,28 +810,6 @@
   .chat-main .document-workspace[data-expanded=false] > .plugin-library {
     flex-shrink: 1;
   }
-  .plugin-library:has(.library-filters) {
-    container: library / size;
-    height: 300px;
-  }
-  .plugin-library:has(.library-filters) > .plugin-heading { display: none; }
-  .plugin-library .library-filters { margin: 0 0 6px; }
-  .quick-tools { margin-top: 0; }
-  /* When the keyboard is open keep one row of plugins within reach. */
-  @container library (height < 195px) {
-    .plugin-library .plugin-grid { scroll-snap-type: y mandatory; }
-    .plugin-library .library-filters, .quick-tools { margin-bottom: 4px; }
-    .quick-tools:has(.post-default) { grid-template-columns: minmax(0, 1fr) 37% auto; gap: 4px; }
-    .quick-tools .post-default {
-      grid-area: 1 / 2;
-      align-self: center;
-      gap: 4px;
-      font-size: 12px;
-      line-height: 1.15;
-    }
-    .plugin-grid .plugin-card { min-height: 52px; padding: 4px; gap: 2px; justify-content: center; }
-    .plugin-grid .plugin-card span { display: none; }
-  }
   .plugin-library:has(.template-sample) {
     display: flex;
     flex-direction: column;
@@ -855,10 +861,15 @@
   .fmt-menu { max-width: calc(100vw - 16px); }
   .fmt-menu .fmt-btn { min-width: 0; }
 }
+@media (max-width: 440px) {
+  .post-composer .document-submit { padding-inline: 12px; }
+  .post-composer .document-submit span { display: none; }
+  .post-composer .document-submit svg { display: block; }
+}
 @media (max-width: 380px) {
   .document-actions { gap: 4px; padding-inline: 6px; }
   .document-actions .btn { padding-inline: 7px; }
-  .document-submit span { display: none; }
-  .document-submit svg { display: block; }
+  .document-actions .document-submit span { display: none; }
+  .document-actions .document-submit svg { display: block; }
   .preview-tab { padding-inline: 5px; font-size: 12px; }
 }

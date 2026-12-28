@@ -4,6 +4,7 @@ import {
   expect,
   messages,
   openChat,
+  openEditorLibrary,
   pluginApi,
   reloadSignedIn,
   sendText,
@@ -78,7 +79,9 @@ test("quick input follows only compatible versions pinned by this user", async (
 async function settings(page) {
   await page.locator('header [data-page="profile"]').click();
   await page.getByText("Settings", { exact: true }).click();
-  return page.getByRole("combobox", { name: "Default plugin" });
+  const select = page.locator(".profile-settings #quick-plugin");
+  await expect(select).toHaveAccessibleName("Default plugin");
+  return select;
 }
 
 async function saved(page) {
@@ -114,7 +117,7 @@ test("profile selects a single string template for Enter, editing and reset", as
   await expect(composer(page)).toBeEmpty();
 
   await composer(page).fill("Черновик");
-  await page.getByRole("button", { name: "Plugins" }).click();
+  await openEditorLibrary(page);
   const code = page.locator(".cm-content");
   await expect(code).toBeInViewport();
   await expect(code).toBeEditable();
@@ -141,6 +144,34 @@ test("profile selects a single string template for Enter, editing and reset", as
   await expect(plain.locator("body")).toHaveText("Без стиля");
   await expect(plain.locator("b")).toHaveCount(0);
   await expect(output).toHaveText(text);
+});
+
+test("changing the default in the profile preserves an edited post and applies to the next text", async ({ app, request }) => {
+  const account = await app.createAccount("profilepost");
+  const api = await pluginApi(request, account);
+  const note = await release(api, "Заметка");
+  const page = await app.newPage(account);
+  const field = page.locator("#post-content");
+  const code = page.locator(".cm-content");
+  await field.fill("draft");
+  await openEditorLibrary(page);
+  await code.press("End");
+  await page.keyboard.insertText("!");
+  await expect(code).toHaveText("draft!");
+  await (await settings(page)).selectOption(note.version_id);
+  await expect.poll(() => api("GET", "/default")).toEqual(source);
+  await page.getByRole("button", { name: "Feed", exact: true }).click();
+  await expect(code).toHaveText("draft!");
+  await page.getByRole("button", { name: "Return to text" }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await field.fill("next");
+  await page.getByRole("button", { name: "Code editor" }).click();
+  await expect(code).toContainText("next</b>");
+  await page.getByRole("button", { name: "Return to text" }).click();
+  await page.getByRole("button", { name: "Post", exact: true }).click();
+  const output = page.locator(".post-card").frameLocator("iframe").locator("b");
+  await expect(output).toHaveText("next");
+  await expect(output).toHaveAttribute("title", "next");
 });
 
 test("changes reach an open chat and invalid code never clears or publishes the draft", async ({

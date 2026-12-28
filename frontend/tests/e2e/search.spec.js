@@ -122,8 +122,19 @@ test("a profile link works after login, reload, copy, posting and browser naviga
   await button(page, "Copy profile link").click();
   expect(await page.evaluate(() => window.copied)).toBe(url);
   await button(page, "Feed").click();
-  await page.getByRole("textbox", { name: "Write a post" }).fill("Автор " + url + "!");
+  // The author's link must still work beyond the document's 180-character preview.
+  const intro = "<b>Текст & ссылка</b> " + "а".repeat(180);
+  const field = page.getByRole("textbox", { name: "Write a post" });
+  await field.fill(intro);
+  await field.press("End");
+  await field.press("Enter");
+  await page.keyboard.insertText("Автор " + url + "!");
+  const published = page.waitForRequest("**/api/posts");
   await button(page, "Post").click();
+  const { document } = (await published).postDataJSON();
+  expect(document.html).toContain(url);
+  expect(document.preview).not.toContain(url);
+  await expect(page.locator(".post-body")).toContainText(intro);
   const link = page.getByRole("link", { name: "@" + author.username });
   await expect(link).toHaveAttribute("href", url);
   await link.click();

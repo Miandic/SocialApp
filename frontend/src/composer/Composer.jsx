@@ -7,9 +7,9 @@ import { useLibraryResource } from "../plugins/editor/library.js";
 import { escapeText } from "../plugins/document.js";
 import { useSession } from "../shared/hooks.js";
 import { convertEmoji, insertEmoji, plainText, selectionIn, undoShortcode } from "./editor.js";
-import QuickInputSetting from "./QuickInputSetting.jsx";
 import FormatMenu from "./FormatMenu.jsx";
 import EmojiPicker from "./EmojiPicker.jsx";
+import SubmitButton from "./SubmitButton.jsx";
 import { useComposerViewport } from "./viewport.js";
 
 // Each parent owns its draft and sends either { content } or { document }.
@@ -20,28 +20,27 @@ export default function Composer({ interactive, ...props }) {
 }
 
 function DocumentInput(props) {
-  const { data, loading, error, reload } = useLibraryResource(plugins.defaultSource);
+  const { data, loading, error } = useLibraryResource(plugins.defaultSource);
 
-  async function prepare(text, useDefault, range) {
+  async function prepare(text, range) {
     // Never use a stale version while another device's change is being fetched.
     const [input, plugin] = await Promise.all([
       import("../plugins/editor/quickInput.js"),
-      !useDefault ? null : text && (loading || error) ? plugins.defaultSource() : data,
+      text && (loading || error) ? plugins.defaultSource() : data,
     ]);
     if (!plugin && !range) return null;
     return input.prepareQuickInput(plugin, text, range);
   }
 
-  return <MessageForm {...props} prepare={prepare} reload={reload} />;
+  return <MessageForm {...props} prepare={prepare} />;
 }
 
-function MessageForm({ send, onTyping, serializeText, post, disabled, slot, draft, setDraft, sending, applyDefault, prepare, reload }) {
+function MessageForm({ send, onTyping, serializeText, post, disabled, slot, draft, setDraft, sending, prepare }) {
   const { toast } = useSession();
   const setSending = (sending) => slot.update({ sending });
   const editor = useRef(null);
   const caret = useRef(null);
   const conversion = useRef(null);
-  const setApplyDefault = (applyDefault) => slot.update({ applyDefault });
   useDraftField(slot, editor, caret);
   const [error, setError] = useState("");
   const locked = disabled || sending;
@@ -109,15 +108,15 @@ function MessageForm({ send, onTyping, serializeText, post, disabled, slot, draf
     }
   }
 
-  async function openSource(library) {
+  async function openSource() {
     if (locked) return;
     const field = editor.current;
     const text = plainText(field);
     setSending(true);
     try {
       const range = textRange(field, text);
-      const prepared = await prepare(text, applyDefault, range);
-      if (field.isConnected) setDraft({ ...prepared, library, fromText: true });
+      const prepared = await prepare(text, range);
+      if (field.isConnected) setDraft({ ...prepared, fromText: true });
     } catch (error) {
       toast(error.message || t("Couldn’t prepare the draft"));
     } finally {
@@ -138,7 +137,7 @@ function MessageForm({ send, onTyping, serializeText, post, disabled, slot, draf
     setError("");
     setSending(true);
     try {
-      const document = prepare && applyDefault ? await prepare(text, true) : null;
+      const document = prepare ? await prepare(text) : null;
       if (!field.isConnected) return;
       await send(document ? { document } : { content: post ? text : serializeText(field) });
       clearText();
@@ -156,46 +155,10 @@ function MessageForm({ send, onTyping, serializeText, post, disabled, slot, draf
     caret.current = null;
   }
 
-  function changeDefault(hasChanges) {
-    if (!draft) return;
-    if (!draft.fromText || hasChanges()) toast(t("Your new setting will apply to the next text."));
-    else returnToText();
-  }
-
-  const defaultOption = (hasChanges) => post && (
-    <label className="post-default">
-      <input
-        type="checkbox"
-        checked={applyDefault}
-        disabled={locked}
-        onChange={(event) => {
-          setApplyDefault(event.target.checked);
-          changeDefault(hasChanges);
-        }}
-      />
-      {t("Use the default plugin")}
-    </label>
-  );
-
   return (
     <>
       {draft && (
-        <EditorBoundary draft={draft} post={post} cancel={returnToText} send={sendDocument} disabled={locked}>
-          {({ hasChanges, insertEmoji: insertInCode, emojiRef }) => (
-            <>
-              <QuickInputSetting
-                compact
-                onSaved={() => {
-                  reload();
-                  setApplyDefault(true);
-                  changeDefault(hasChanges);
-                }}
-              />
-              {defaultOption(hasChanges)}
-              <EmojiPicker ref={emojiRef} onChoose={insertInCode} />
-            </>
-          )}
-        </EditorBoundary>
+        <EditorBoundary draft={draft} post={post} cancel={returnToText} send={sendDocument} disabled={locked} />
       )}
       <form
         className={post ? "post-composer" : "chat-input"}
@@ -224,7 +187,7 @@ function MessageForm({ send, onTyping, serializeText, post, disabled, slot, draf
             document.execCommand("insertText", false, event.clipboardData.getData("text/plain"));
           }}
         />
-        {defaultOption()}
+        {!draft && <EmojiPicker onChoose={chooseEmoji} disabled={locked} />}
         {prepare && (
           <button
             className="source-open"
@@ -233,28 +196,12 @@ function MessageForm({ send, onTyping, serializeText, post, disabled, slot, draf
             title={t("Code editor")}
             disabled={locked}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => openSource(false)}
+            onClick={openSource}
           >
             &lt;/&gt;
           </button>
         )}
-        {prepare && (
-          <button
-            className="plugin-toggle"
-            type="button"
-            aria-label={t("Plugins")}
-            title={t("Plugins")}
-            disabled={locked}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => openSource(true)}
-          >
-            P
-          </button>
-        )}
-        {!draft && <EmojiPicker onChoose={chooseEmoji} disabled={locked} />}
-        <button className="btn" type="submit" disabled={locked}>
-          {post ? t("Post") : t("Send")}
-        </button>
+        <SubmitButton type="submit" post={post} disabled={locked} />
         {post && (
           <p id="post-feedback" role="status" className={"post-feedback" + (error ? " error-msg" : "")}>
             {error || (sending && t("Publishing post…"))}

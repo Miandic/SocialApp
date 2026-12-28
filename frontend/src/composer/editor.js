@@ -67,7 +67,8 @@ function image(symbol) {
 }
 
 export function insertEmoji(root, symbol, saved) {
-  const range = saved ?? selectionIn(root);
+  // The range saved on blur is only a fallback when focus moves to emoji search.
+  const range = selectionIn(root) ?? saved;
   root.focus();
   const img = image(symbol);
   if (range && root.contains(range.commonAncestorContainer)) {

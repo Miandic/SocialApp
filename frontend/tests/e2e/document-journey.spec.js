@@ -1,4 +1,4 @@
-import { composer, expect, messages, openChat, reloadSignedIn, showChats, test } from "./fixtures.js";
+import { composer, expect, messages, openChat, openEditorLibrary, reloadSignedIn, showChats, test } from "./fixtures.js";
 
 const button = (root, name) => root.getByRole("button", { name, exact: true });
 
@@ -22,7 +22,7 @@ for (const phone of [false, true]) {
       const submit = button(page, post ? "Post" : "Send");
       await input.fill("Привет");
       await input.press("ControlOrMeta+a");
-      await button(page, "Plugins").click();
+      await openEditorLibrary(page);
       await button(page, "Added").click();
       await button(page.locator(".plugin-grid"), "Жирный").click();
       await button(page, "Apply").click();

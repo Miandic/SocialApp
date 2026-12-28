@@ -3,6 +3,20 @@ import { test as base, expect } from "@playwright/test";
 
 export { expect };
 
+export async function openEditorLibrary(page, { touch = false, restored = false } = {}) {
+  const activate = (control) => touch ? control.tap() : control.click();
+  const toggle = page.getByRole("button", { name: "Plugins", exact: true });
+  const panel = page.locator(".plugin-library");
+  await activate(page.getByRole("button", { name: "Code editor", exact: true }));
+  if (!restored) {
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(panel).toBeHidden();
+    await activate(toggle);
+  }
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(panel).toBeVisible();
+}
+
 export function newAccount(label) {
   const username = `e2e_${label}_${randomUUID().slice(0, 8)}`;
   return {

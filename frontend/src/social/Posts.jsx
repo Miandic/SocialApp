@@ -1,6 +1,7 @@
 import { t, locale } from "../shared/i18n.js";
 import { useDraft } from "../composer/useDraft.js";
 import { useMemo, useRef, useState } from "react";
+import { decodeHTML } from "entities";
 import { posts } from "../api.js";
 import Composer from "../composer/Composer.jsx";
 import { readDocument } from "../plugins/document.js";
@@ -21,8 +22,25 @@ function PostComposer({ onPublish }) {
   return <Composer post {...composer} send={publish} />;
 }
 
-function PostText({ text }) {
-  return splitAppLinks(text).map((part, i) => {
+function postBody(post, mine) {
+  // Only the author's own supported documents may start a sandbox.
+  const source = mine && readDocument(post.document);
+  if (!source) return { parts: splitAppLinks(post.content) };
+
+  // A text-only plugin can contain app links that need the host's router.
+  // Never interpret plugin markup in the host or substitute the truncated preview.
+  if (!source.css && !source.js) {
+    const text = source.html.replace(/<br(?: data-df="[\w-]+")?>/g, "\n");
+    if (!text.includes("<")) {
+      const parts = splitAppLinks(decodeHTML(text));
+      if (parts.length > 1) return { parts };
+    }
+  }
+  return { source };
+}
+
+function PostText({ parts }) {
+  return parts.map((part, i) => {
     if (i % 2 === 0) return <Text key={i} text={part} />;
     const link = readLink(new URL(part).hash);
     return (
@@ -37,8 +55,7 @@ function PostCard({ post, detail, onDelete, username }) {
   const { user, navigate } = useSession();
   const { author, id } = post;
   const mine = author.id === user.id;
-  // Only the author's own supported documents may start a sandbox.
-  const source = useMemo(() => mine && readDocument(post.document), [mine, post.document]);
+  const { source, parts } = useMemo(() => postBody(post, mine), [post, mine]);
   const authorName = author.display_name || author.username;
   const { busy, run, error } = useTask();
   // A refresh started before this mutation may arrive after it completes.
@@ -90,7 +107,7 @@ function PostCard({ post, detail, onDelete, username }) {
           <PublishedDocument source={source} title={t("Interactive post")} />
         ) : (
           <div className="post-body" onClick={detail ? undefined : open}>
-            <PostText text={post.content} />
+            <PostText parts={parts} />
           </div>
         )}
       </div>

@@ -79,7 +79,7 @@ function LocalActions({ item, storageKey, done }) {
   );
 }
 
-export default function PersonalTemplates({ choose, select, browse, children }) {
+export default function PersonalTemplates({ choose, select, browse }) {
   const { user, navigate } = useSession();
   const { data, error: loadError, reload } = useLibraryResource(plugins.list);
   const { run, busy, error, setError } = useTask();
@@ -154,7 +154,6 @@ export default function PersonalTemplates({ choose, select, browse, children }) 
           </button>
         ))}
       </div>
-      {children}
       {loadError && (
         <p role="alert">
           {t("Could not load the library.")}{" "}

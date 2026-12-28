@@ -2,24 +2,25 @@ import { t } from "../../shared/i18n.js";
 import { useLayoutEffect, useRef, useState } from "react";
 import SourceEditor, { SourceTabs, tabs } from "./SourceEditor.jsx";
 import Library from "./Library.jsx";
+import useLibraryPanel from "./useLibraryPanel.js";
 import LivePreview from "./LivePreview.jsx";
 import IssueText from "../IssueText.jsx";
 import useDraftCheck from "./useDraftCheck.js";
 import { useSession } from "../../shared/hooks.js";
 import { plugins } from "../../api.js";
 import { useEditorBack, usePhoneLayout } from "../../composer/viewport.js";
+import SubmitButton from "../../composer/SubmitButton.jsx";
 
 // Keep the panel position across composers for the lifetime of the signed-in session.
 const libraryPositions = new WeakMap();
 
 export default function DocumentComposer({
-  draft, post, cancel, send, disabled, recovery, onEditorError, children,
+  draft, post, cancel, send, disabled, recovery, onEditorError,
 }) {
-  const { toast, drafts } = useSession();
+  const { toast, drafts, user } = useSession();
   const editor = useRef(null);
-  const emojiRef = useRef(null);
   const [tab, setTab] = useState(() => recovery.current?.tab ?? "html");
-  const [library, setLibrary] = useState(() => draft.library && !recovery.current);
+  const library = useLibraryPanel(user.id, drafts);
   const [template, setTemplate] = useState(null);
   const [browse] = useState(() => libraryPositions.get(drafts) ?? { section: "mine", offsets: {} });
   useLayoutEffect(() => {
@@ -55,13 +56,13 @@ export default function DocumentComposer({
       cancelAnimationFrame(frame);
       window.visualViewport?.removeEventListener("resize", reveal);
     };
-  }, [expanded, preview, library, discard, sending]);
+  }, [expanded, preview, library.open, discard, sending]);
 
   useEditorBack(close);
 
   function showCode() {
     setTemplate(null);
-    setLibrary(false);
+    library.hide();
     setPreview(false);
   }
 
@@ -69,7 +70,7 @@ export default function DocumentComposer({
     if (preview) return showCode();
     editor.current.dismissHints();
     setTemplate(null);
-    setLibrary(false);
+    library.hide();
     setPreview(true);
   }
 
@@ -83,11 +84,6 @@ export default function DocumentComposer({
     confirm(null);
     showCode();
     editor.current.clear();
-  }
-
-  function insertEmoji(text) {
-    showCode();
-    editor.current.insertText(text);
   }
 
   function apply(insertion) {
@@ -109,7 +105,6 @@ export default function DocumentComposer({
   }
 
   function close() {
-    if (emojiRef.current?.dismiss()) return true;
     if (sending) return true;
     if (discard) {
       confirm(null);
@@ -120,7 +115,11 @@ export default function DocumentComposer({
       setTemplate(null);
       return true;
     }
-    if (library || preview) {
+    if (library.open) {
+      library.toggle();
+      return true;
+    }
+    if (preview) {
       showCode();
       return true;
     }
@@ -211,13 +210,7 @@ export default function DocumentComposer({
           >
             {t("Preview")}
           </button>
-          <button type="button" className="btn btn-sm document-submit" disabled={!canSend} onClick={submit}
-            aria-label={post ? t("Post") : t("Send")}>
-            <span>{post ? t("Post") : t("Send")}</span>
-            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M3 3 22 12 3 21l2-8 10-1-10-1z" />
-            </svg>
-          </button>
+          <SubmitButton type="button" compact post={post} disabled={!canSend} onClick={submit} />
         </div>
         {discard && (
           <div className="discard-source" role="alertdialog" aria-labelledby="confirm-title">
@@ -242,14 +235,14 @@ export default function DocumentComposer({
             type="button"
             className="plugin-toggle"
             aria-label={t("Plugins")}
-            title={t("Plugins")}
-            aria-expanded={library}
+            title={t("Emoji and plugins")}
+            aria-expanded={library.open}
             disabled={sending || discard}
             onClick={() => {
               editor.current.dismissHints();
               setTemplate(null);
               setPreview(false);
-              setLibrary(!library);
+              library.toggle();
             }}
           >
             P
@@ -283,19 +276,17 @@ export default function DocumentComposer({
           )}
         </div>
       </section>
-      {library && (
+      {library.open && (
         <Library
+          tab={library.tab}
+          selectTab={library.selectTab}
           disabled={sending || discard}
           editor={editor}
           browse={browse}
           template={template}
           select={setTemplate}
           apply={apply}
-        >
-          {phone && children && (
-            <div className="quick-tools">{children({ insertEmoji, hasChanges, emojiRef })}</div>
-          )}
-        </Library>
+        />
       )}
     </div>
   );

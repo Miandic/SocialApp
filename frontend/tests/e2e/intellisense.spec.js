@@ -1,4 +1,4 @@
-import { expect, openChat, showChats, test } from "./fixtures.js";
+import { expect, openChat, openEditorLibrary, showChats, test } from "./fixtures.js";
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const tab = (page, name) => page.getByRole("tab", { name, exact: true });
@@ -8,7 +8,7 @@ async function open(page, template = false) {
   await showChats(page);
   await openChat(page, "Saved Messages");
   if (template) {
-    await button(page, "Plugins").click();
+    await openEditorLibrary(page);
     await button(page, "Create sticker").click();
   } else {
     await button(page, "Code editor").click();
@@ -40,7 +40,7 @@ for (const narrow of [false, true]) {
       await showChats(page);
       await openChat(page, "Saved Messages");
     }
-    await button(page, "Plugins").click();
+    await openEditorLibrary(page);
     await button(page, "Added").click();
     await button(page.locator(".plugin-grid"), "Счётчик").click();
     await button(page, "Apply").click();

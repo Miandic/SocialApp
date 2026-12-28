@@ -39,6 +39,7 @@ export default {
   "Could not read the template. It is still in this browser.": "Не удалось прочитать шаблон. Он остался в браузере.",
   "Import and release v1": "Перенести и выпустить v1",
   "Library sections": "Разделы библиотеки",
+  "Emoji and plugins": "Эмодзи и плагины",
   "Could not load the library.": "Не удалось загрузить библиотеку.",
   "Create sticker": "Создать стикер",
   "Add by ID": "Добавить по ID",

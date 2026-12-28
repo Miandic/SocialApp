@@ -20,6 +20,7 @@ test("the author can combine plugins and publish a self-contained snapshot, read
 
   await input(writer).fill("Try again");
   await input(writer).press("ControlOrMeta+a");
+  await button(writer, "Code editor").click();
   for (const name of ["Волна", "Счётчик"]) {
     await button(writer, "Plugins").click();
     await button(writer, "Added").click();
@@ -91,13 +92,16 @@ test("source edits survive a failed publish and a runtime failure can be restart
   await expect(page.locator("#post-view")).toHaveCount(0);
 });
 
-test("quick post uses the selected default plugin only on request and keeps Unicode boundaries", async ({ app }) => {
-  const page = await app.newPage(await app.createAccount("post_quick"));
-  const text = "a".repeat(179) + "🌐!";
-  await input(page).fill(text);
-  await page.getByLabel("Use the default plugin").check();
-  const request = page.waitForRequest("**/api/posts");
-  await button(page, "Post").click();
-  expect((await request).postDataJSON().document.preview).toBe(text.slice(0, -1));
-  await expect(post(page).frameLocator("iframe").locator("body")).toHaveText(text);
-});
+for (const mobile of [false, true]) {
+  test(`${mobile ? "phone" : "desktop"} quick post applies the default plugin automatically and keeps Unicode boundaries`, async ({ app }) => {
+    const options = mobile ? { viewport: { width: 360, height: 760 }, isMobile: true, hasTouch: true } : {};
+    const page = await app.newPage(await app.createAccount("post_quick"), options);
+    const text = "a".repeat(179) + "🌐!";
+    await input(page).fill(text);
+    await expect(page.locator('#post-form input[type="checkbox"]')).toHaveCount(0);
+    const request = page.waitForRequest("**/api/posts");
+    await button(page, "Post").click();
+    expect((await request).postDataJSON().document.preview).toBe(text.slice(0, -1));
+    await expect(post(page).frameLocator("iframe").locator("body")).toHaveText(text);
+  });
+}

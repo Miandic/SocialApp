@@ -1,5 +1,5 @@
 import {
-  chatItem, createDirectChat, expect, message, openChat, reloadSignedIn, sendText, showChats, test,
+  chatItem, createDirectChat, expect, message, openChat, openEditorLibrary, reloadSignedIn, sendText, showChats, test,
 } from "./fixtures.js";
 
 test.skip(process.env.E2E_ENCRYPTED_WEB_CHAT !== "true", "requires encrypted web chat");
@@ -14,7 +14,7 @@ test("a missing copy on a pending device is explained separately from a broken p
     await openChat(page, "Saved Messages");
   }
   const button = (name) => pending.getByRole("button", { name, exact: true });
-  await button("Plugins").click();
+  await openEditorLibrary(pending);
   await button("Added").click();
   await button("Счётчик").click();
   await button("Apply").click();

@@ -1,4 +1,4 @@
-import { composer, expect, messages, openChat, showChats, test } from "./fixtures.js";
+import { composer, expect, messages, openChat, openEditorLibrary, showChats, test } from "./fixtures.js";
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const narrow = { viewport: { width: 360, height: 760 }, isMobile: true, hasTouch: true };
@@ -25,13 +25,13 @@ async function expectAbove(top, bottom) {
 }
 
 async function openSheet(page) {
-  await expect(button(page, "Code editor")).toBeHidden();
-  await button(page, "Plugins").tap();
+  await expect(button(page, "Code editor")).toBeInViewport({ ratio: 1 });
+  await openEditorLibrary(page, { touch: true });
   await expect(button(page, "Code editor")).toBeHidden();
   await expect(page.locator(".document-code")).toBeInViewport();
   await expect(page.locator(".cm-content")).toBeVisible();
   await expect(page.locator(".plugin-library")).toBeInViewport();
-  await expect(page.getByRole("combobox", { name: "Default plugin" })).toBeVisible();
+  await expect(page.locator(".plugin-library").getByRole("tab", { name: "Plugins" })).toHaveAttribute("aria-selected", "true");
   await expect(button(page, "Added")).toBeInViewport();
 }
 
@@ -295,12 +295,13 @@ test("phone editor keeps selection, history and the quick draft through rotation
 });
 
 async function insertEditorEmoji(page) {
-  await page.getByTitle("Emoji", { exact: true }).tap();
-  const cell = page.locator("#emoji-dock .emoji-cell").first();
+  const library = page.locator(".plugin-library");
+  await library.getByRole("tab", { name: "Emoji" }).tap();
+  const cell = library.locator(".emoji-cell").first();
   const symbol = await cell.getAttribute("data-emoji");
   await cell.tap();
   await expect(page.locator("#emoji-dock")).toBeHidden();
-  await expect(page.locator(".plugin-library")).toBeHidden();
+  await expect(cell).toBeVisible();
   await expect(page.locator(".cm-content")).toBeFocused();
   return symbol;
 }
@@ -320,7 +321,7 @@ test("phone Saved Messages replaces the initial selection with emoji and support
   await page.keyboard.insertText("/* */");
   await code.press("ArrowLeft");
   await code.press("ArrowLeft");
-  await openSheet(page);
+  await page.locator(".plugin-library").getByRole("tab", { name: "Plugins" }).tap();
   const comment = await insertEditorEmoji(page);
   await expect(code).toHaveAttribute("aria-label", "CSS");
   await expect(code).toHaveText(`/* ${comment}*/`);
@@ -339,7 +340,7 @@ test("phone post tools insert emoji and format escaped text without publication"
   await page.keyboard.insertText("!");
   await expect(code).toHaveText(`&lt;test&gt;${symbol}!`);
   await code.press("ControlOrMeta+a");
-  await openSheet(page);
+  await page.locator(".plugin-library").getByRole("tab", { name: "Plugins" }).tap();
   await button(page, "Added").tap();
   await button(page.locator(".plugin-grid"), "Жирный").tap();
   await button(page, "Apply").tap();
@@ -362,7 +363,8 @@ test("phone Back dismisses suggestions before leaving code with a pasted multili
   });
   await openSheet(page);
   await button(page, "Plugins").tap();
-  await expect(page.locator(".cm-content")).toHaveText("one<br>two");
+  const multiline = /^one<br data-df="p-[a-f0-9]+">two$/;
+  await expect(page.locator(".cm-content")).toHaveText(multiline);
   await page.setViewportSize({ width: 360, height: 320 });
   await page.keyboard.press("Control+Home");
   await page.keyboard.press("Control+Space");
@@ -375,12 +377,14 @@ test("phone Back dismisses suggestions before leaving code with a pasted multili
   await expect(field).toBeVisible();
   const request = page.waitForRequest("**/api/posts");
   await button(page, "Post").tap();
-  expect((await request).postDataJSON()).toEqual({ content: "one\ntwo" });
+  const { document } = (await request).postDataJSON();
+  expect(document.html).toMatch(multiline);
+  expect(document.preview).toBe("one two");
 });
 
 test("desktop library fills the right side of the chat without covering messages or code", async ({ app }) => {
   const page = await savedPage(app, "sidepanel", { viewport: { width: 1440, height: 900 } });
-  await button(page, "Plugins").click();
+  await openEditorLibrary(page);
   const library = page.locator(".plugin-library");
   const code = page.locator(".cm-content");
   await expect(library).toHaveCount(1);
@@ -408,7 +412,7 @@ test("desktop library fills the right side of the chat without covering messages
 
 test("switching from desktop to phone keeps the draft on Back", async ({ app }) => {
   const page = await savedPage(app, "resize", { viewport: { width: 1280, height: 800 } });
-  await button(page, "Plugins").click();
+  await openEditorLibrary(page);
   const code = page.locator(".cm-content");
   await expect(code).toBeFocused();
   await page.keyboard.type("keep this");

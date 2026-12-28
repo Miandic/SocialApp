@@ -57,8 +57,6 @@ export default {
   "Write something before posting.": "Напишите что-нибудь перед публикацией.",
   "Couldn’t publish the post. Try again.": "Не удалось опубликовать пост. Попробуйте ещё раз.",
   "Failed to send message": "Не удалось отправить сообщение",
-  "Your new setting will apply to the next text.": "Новая настройка применится к следующему тексту.",
-  "Use the default plugin": "Применить плагин по умолчанию",
   "Write a post": "Написать пост",
   "Message": "Сообщение",
   "What's on your mind?": "Что у вас нового?",

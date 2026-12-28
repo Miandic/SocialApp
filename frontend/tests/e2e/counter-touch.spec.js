@@ -1,4 +1,4 @@
-import { expect, openChat, showChats, test } from "./fixtures.js";
+import { expect, openChat, openEditorLibrary, showChats, test } from "./fixtures.js";
 
 const button = (root, name) => root.getByRole("button", { name, exact: true });
 
@@ -20,7 +20,7 @@ async function tapCounter(frame, expected, selector = "button") {
 }
 
 async function applyCounter(page) {
-  await button(page, "Plugins").tap();
+  await openEditorLibrary(page, { touch: true });
   await button(page, "Added").tap();
   await button(page.locator(".plugin-grid"), "Счётчик").tap();
   await tapCounter(page.locator('iframe[title="Sample"]'), 1);

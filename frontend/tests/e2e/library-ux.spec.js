@@ -1,4 +1,4 @@
-import { composer, expect, openChat, showChats, test } from "./fixtures.js";
+import { composer, expect, openChat, openEditorLibrary, showChats, test } from "./fixtures.js";
 
 const button = (root, name) => root.getByRole("button", { name, exact: true });
 const tab = (page, name) => page.getByRole("tab", { name, exact: true });
@@ -8,7 +8,7 @@ async function openLibrary(app, name, options) {
   const page = await app.newPage(await app.createAccount(name), options);
   await showChats(page);
   await openChat(page, "Saved Messages");
-  await button(page, "Plugins").click();
+  await openEditorLibrary(page);
   await expect(page.locator(".cm-content")).toBeFocused();
   return page;
 }
@@ -85,14 +85,14 @@ test("Back unwinds settings and library while the arrow returns directly to text
   await page.goBack();
   await expect(added).toHaveAttribute("aria-pressed", "true");
   await expect.poll(scrollPosition).toBe(offset);
-  await expect(panel.locator("#emoji-btn")).toBeInViewport({ ratio: 1 });
+  await expect(tab(panel, "Emoji")).toBeInViewport({ ratio: 1 });
   await page.goBack();
   await expect(panel).toBeHidden();
   await button(page, "Plugins").tap();
   await expect(added).toHaveAttribute("aria-pressed", "true");
   await expect.poll(scrollPosition).toBe(offset);
   await expect(added).toBeInViewport({ ratio: 1 });
-  await expect(panel.locator("#emoji-btn")).toBeInViewport({ ratio: 1 });
+  await expect(tab(panel, "Emoji")).toBeInViewport({ ratio: 1 });
   await button(page, "Return to text").tap();
   await button(page, "Keep").tap();
   await expect(page.locator(".cm-content")).toHaveText("draft");
@@ -111,11 +111,14 @@ for (const height of [410, 320]) {
       Object.defineProperty(visualViewport, "height", { value: height, configurable: true });
       visualViewport.dispatchEvent(new Event("resize"));
     }, height);
-    const tools = page.locator(".quick-tools");
-    await expect(tools.getByRole("combobox")).toBeVisible();
-    await expect(tools.locator(".emoji-btn")).toBeVisible();
-    const box = await tools.boundingBox();
-    expect(box.y + box.height).toBeLessThanOrEqual(height);
+    const panel = page.locator(".plugin-library");
+    await tab(panel, "Emoji").tap();
+    for (const control of [tab(panel, "Plugins"), panel.locator("#emoji-search"), panel.locator(".emoji-cell").first()]) {
+      await expect(control).toBeVisible();
+      const box = await control.boundingBox();
+      expect(box.y + box.height).toBeLessThanOrEqual(height);
+    }
+    await tab(panel, "Plugins").tap();
     await button(page, "Added").tap();
     await button(page.locator(".plugin-grid"), "Счётчик").tap();
     const input = page.getByLabel("Текст", { exact: true });

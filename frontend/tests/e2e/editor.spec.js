@@ -1,4 +1,4 @@
-import { composer, expect, openChat, showChats, test } from "./fixtures.js";
+import { composer, expect, openChat, openEditorLibrary, showChats, test } from "./fixtures.js";
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const code = (page) => page.locator(".cm-content");
@@ -29,7 +29,7 @@ for (const [surface, width] of [["chat", 443], ["feed", 360], ["chat", 1280]]) {
       await showChats(page);
       await openChat(page, "Saved Messages");
     }
-    await button(page, "Plugins").click();
+    await openEditorLibrary(page);
     await expect(code(page)).toBeFocused();
     await button(page, "Plugins").click();
     await tab(page, "JavaScript").click();
@@ -92,7 +92,7 @@ test("clearing a message empties all tabs and keeps the editor ready for input",
   await showChats(page);
   await openChat(page, "Saved Messages");
   await expect(page.getByTitle("Attach", { exact: true })).toHaveCount(0);
-  await button(page, "Plugins").click();
+  await openEditorLibrary(page);
   await expect(code(page)).toBeInViewport();
   await expect(code(page)).toBeEditable();
   await button(page, "Plugins").click();

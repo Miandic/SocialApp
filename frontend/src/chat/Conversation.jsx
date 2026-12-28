@@ -131,7 +131,7 @@ export default function Conversation({ chat, client, revision, back }) {
   function edit(source) {
     if (composer.draft) return toast(t("Close the current draft first"));
     const end = source.html.length;
-    composer.setDraft({ source, range: { from: end, to: end }, library: false });
+    composer.setDraft({ source, range: { from: end, to: end } });
   }
 
   useLayoutEffect(() => {

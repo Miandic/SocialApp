@@ -17,7 +17,7 @@ function checkRelease(source) {
 
 export default function PluginDraft({ plugin, source, cancel, stickerGuard, recovery, onEditorError }) {
   const editor = useRef(null);
-  const [draft] = useState(() => ({ source, library: true, range: { from: 0, to: 0 } }));
+  const [draft] = useState(() => ({ source, range: { from: 0, to: 0 } }));
   const [name, setName] = useState(plugin?.name ?? "");
   const [description, setDescription] = useState(plugin?.description ?? "");
   const [cover, setCover] = useState(plugin?.cover ?? "");

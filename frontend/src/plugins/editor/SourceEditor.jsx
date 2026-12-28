@@ -147,7 +147,6 @@ export default function SourceEditor({ ref, draft, tab, recovery, onEditorError,
     for (const name of Object.keys(tabs)) buffers[name] = makeBuffer(name, saved[name]);
     const view = new EditorView({ parent: host.current, state: buffers[saved.tab] });
     instance.current = { buffers, view, current: saved.tab, remember, clear, undoClear, changed };
-    if (!draft.library) view.focus();
     return () => {
       view.destroy();
       js.destroy();

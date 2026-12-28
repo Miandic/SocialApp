@@ -1,7 +1,7 @@
 import { expect, test, pluginApi, openChat, showChats } from "./fixtures.js";
 
 const release = {
-  name: "Подпись",
+  name: "Label",
   description: "Первая версия",
   source: {
     kind: "Inline",
@@ -16,7 +16,7 @@ const release = {
 };
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
-const pluginsTab = (page) => page.getByRole("tab", { name: "Плагины" });
+const pluginsTab = (page) => page.getByRole("tab", { name: "Plugins" });
 
 test("only released plugins appear on profiles, likes survive releases and never duplicate", async ({
   app, request,
@@ -32,7 +32,7 @@ test("only released plugins appear on profiles, likes survive releases and never
   const page = await app.newPage(author);
   await page.locator('header [data-page="profile"]').click();
   await pluginsTab(page).click();
-  await expect(page.getByText("Пока нет плагинов")).toBeVisible();
+  await expect(page.getByText("No plugins yet")).toBeVisible();
   await owner("PUT", path, { ...release, revision: 1 });
   const likes = await Promise.all([reader("POST", path + "/like"), reader("POST", path + "/like")]);
   for (const result of likes) expect(result).toEqual({ like_count: 1, is_liked: true });
@@ -42,7 +42,7 @@ test("only released plugins appear on profiles, likes survive releases and never
   expect(detail).toMatchObject({ name: release.name, like_count: 1, is_liked: true, version: 2 });
   expect(detail.versions.map((v) => v.version)).toEqual([2, 1]);
   expect(detail).not.toHaveProperty("draft");
-  await page.getByRole("tab", { name: "Посты" }).click();
+  await page.getByRole("tab", { name: "Posts" }).click();
   await pluginsTab(page).click();
   const cards = page.locator(".profile-plugins .plugin-card");
   await expect(cards).toHaveCount(1);
@@ -51,16 +51,16 @@ test("only released plugins appear on profiles, likes survive releases and never
   await cards.click();
   await expect(page.getByRole("heading", { name: release.name })).toBeVisible();
   await expect(page.locator(".plugin-overview")).not.toContainText("Секрет");
-  await expect(button(page, "Поставить лайк")).toContainText("1");
-  await button(page, "Поставить лайк").click();
-  await expect(button(page, "Убрать лайк")).toContainText("2");
-  await button(page, "Убрать лайк").click();
-  await expect(button(page, "Поставить лайк")).toContainText("1");
+  await expect(button(page, "Like plugin")).toContainText("1");
+  await button(page, "Like plugin").click();
+  await expect(button(page, "Unlike plugin")).toContainText("2");
+  await button(page, "Unlike plugin").click();
+  await expect(button(page, "Like plugin")).toContainText("1");
   await owner("DELETE", path);
   await reader("GET", path + "/overview", undefined, 404);
   await reader("POST", path + "/like", undefined, 404);
-  await button(page, "Назад").click();
-  await expect(page.getByText("Пока нет плагинов")).toBeVisible();
+  await button(page, "Back").click();
+  await expect(page.getByText("No plugins yet")).toBeVisible();
 });
 
 test("post links open independent versions and preview values never enter the library", async ({
@@ -81,17 +81,17 @@ test("post links open independent versions and preview values never enter the li
     // Keep the system clipboard untouched.
     Object.defineProperty(navigator, "clipboard", { value: { writeText: text => { window.copied = text; } } });
   });
-  await button(writer, "Скопировать ссылку").click();
+  await button(writer, "Copy link").click();
   const url = await writer.evaluate(() => window.copied);
   expect(url).toBe(baseURL + "/#/plugins/" + id);
   await button(writer, "Feed").click();
-  await writer.getByPlaceholder("What's on your mind?").fill("Пример " + url + "!");
+  await writer.getByRole("textbox", { name: "Write a post" }).fill("Пример " + url + "!");
   await button(writer, "Post").click();
   const post = writer.locator(".post-card");
   await expect(post.getByRole("link")).toHaveAttribute("href", url);
   await page.goto(url);
-  await button(page, "Поставить лайк").click();
-  await expect(button(page, "Убрать лайк")).toContainText("1");
+  await button(page, "Like plugin").click();
+  await expect(button(page, "Unlike plugin")).toContainText("1");
   await owner("PUT", path, {
     ...release, revision: 1, stable: false,
     source: { ...release.source, html: "<i>{{name}}</i>" },
@@ -100,28 +100,28 @@ test("post links open independent versions and preview values never enter the li
   const code = page.locator(".release-code").getByRole("tabpanel");
   await expect(code).toHaveText("<i>{{name}}</i>");
   await expect(page.locator(".plugin-overview iframe")).toHaveCount(0);
-  await expect(button(page, "Убрать лайк")).toContainText("1");
-  await button(page, "Показать все опции →").click();
+  await expect(button(page, "Unlike plugin")).toContainText("1");
+  await button(page, "Show all options →").click();
   await button(page, "v1 (stable)").click();
   await expect(code).toHaveText("<b>{{name}}</b>");
-  await expect(page.locator(".plugin-overview")).toContainText("Пользуйтесь с осторожностью");
-  await button(page, "Предпросмотр").click();
+  await expect(page.locator(".plugin-overview")).toContainText("Use with caution");
+  await button(page, "Preview").click();
   await page.getByLabel("Имя", { exact: true }).fill("Личное значение");
-  await expect(page.frameLocator('iframe[title="Предпросмотр"]').locator("b")).toHaveText("Личное значение");
+  await expect(page.frameLocator('iframe[title="Preview"]').locator("b")).toHaveText("Личное значение");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await button(page, "Добавить к себе").click();
-  await expect(button(page, "В библиотеке")).toBeVisible();
+  await button(page, "Add to library").click();
+  await expect(button(page, "In library")).toBeVisible();
   const added = await reader("GET", path);
   expect(added.version).toBe(1);
   expect(await reader("GET", path + "/versions/" + added.version_id)).toEqual(release.source);
   await button(page, "v2").click();
-  await expect(button(page, "Выбрать v2")).toBeVisible();
+  await expect(button(page, "Select v2")).toBeVisible();
   await expect(page.locator(".plugin-overview iframe")).toHaveCount(0);
   await button(page, "@" + author.username).click();
   await expect(pluginsTab(page)).toHaveAttribute("aria-selected", "true");
-  await page.getByRole("tab", { name: "Посты" }).click();
+  await page.getByRole("tab", { name: "Posts" }).click();
   await page.locator(".post-card a.plugin-link").click();
-  await expect(page.locator(".plugin-overview")).toContainText("В библиотеке v1");
+  await expect(page.locator(".plugin-overview")).toContainText("In library v1");
   await page.goBack();
   await expect(page.locator(".post-card")).toBeVisible();
   await button(page, "Like (0)").click();
@@ -137,11 +137,11 @@ test("post links open independent versions and preview values never enter the li
 test("the library links to the starter author's profile", async ({ app }) => {
   const page = await app.newPage(await app.createAccount("starter"));
   await showChats(page);
-  await openChat(page, "Избранное");
-  await button(page, "Плагины").click();
-  await button(page, "Добавленные").click();
+  await openChat(page, "Saved Messages");
+  await button(page, "Plugins").click();
+  await button(page, "Added").click();
   await button(page, "Волна").click({ button: "right" });
-  await page.getByRole("link", { name: "Страница плагина" }).click();
+  await page.getByRole("link", { name: "Plugin page" }).click();
   await expect(page.locator(".plugin-overview h1")).toHaveText("Волна");
   await page.locator(".release-info .plugin-link").click();
   await expect(page.locator(".profile-plugins .plugin-card")).toHaveCount(17);

@@ -1,5 +1,5 @@
-import { emojiUrl, shortcodes, splitEmoji } from "../../shared/emoji.js";
-import { loadGoogleFont, sizes } from "../content/styles.js";
+import { emojiUrl, shortcodes, splitEmoji } from "../shared/emoji.js";
+import { GOOGLE_FONTS, loadGoogleFont, sizes } from "../chat/content/styles.js";
 
 // The browser owns only the children of the contenteditable field. Never copy
 // arbitrary HTML from the clipboard or editor into the serialized message.
@@ -17,7 +17,14 @@ function draftSpans(root) {
     }
     const style = node.dataset?.style;
     const styles = style ? [...inherited, style] : inherited;
-    node.childNodes.forEach((child) => visit(child, styles));
+    // Chromium inserts block siblings when pasting plain text with line breaks.
+    node.childNodes.forEach((child) => {
+      if (child.previousSibling && (child.nodeName === "DIV" || child.nodeName === "P")) {
+        spans.push({ t: "\n", s: null });
+      }
+      if (child.nodeName === "DIV" && child.childNodes.length === 1 && child.firstChild.nodeName === "BR") return;
+      visit(child, styles);
+    });
   }
   visit(root, []);
   return spans;

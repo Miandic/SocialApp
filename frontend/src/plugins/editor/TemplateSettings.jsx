@@ -1,14 +1,15 @@
+import { locale, t } from "../../shared/i18n.js";
 import { useMemo, useState } from "react";
 import { isNumeric, readFields, referenceIssue, schemaError } from "../uniforms.js";
 import { applyTemplate, insertionId } from "../templates.js";
-import { serializeDocument } from "../document.js";
+import { createDocument } from "../document.js";
 import DocumentFrame from "../runtime/DocumentFrame.jsx";
 import LivePreview from "./LivePreview.jsx";
 import { sampleIssue } from "./SourceEditor.jsx";
 
 // Preview always starts with a fresh document, independent of chat and post drafts.
 export function sample(source, kind = source.kind, fields = readFields(source)) {
-  const html = kind === "Modifier" ? "Пример" : "";
+  const html = kind === "Modifier" ? t("Example") : "";
   const problem = schemaError(fields);
   return {
     template: { ...source, kind, fields: problem ? [] : fields },
@@ -66,7 +67,7 @@ export function prepareTemplate({ template, snapshot, issue, apply }, overrides 
   );
   try {
     const insertion = applyTemplate(snapshot.source, snapshot.range, template, values, id);
-    serializeDocument(insertion.source);
+    createDocument(insertion.source);
     const error = !apply && sampleIssue(insertion.source);
     return error ? { error } : insertion;
   } catch (error) {
@@ -91,12 +92,12 @@ function PluginPreview({ result }) {
   );
 }
 
-export default function TemplateSettings({ template, snapshot, apply, back, issue }) {
+export default function TemplateSettings({ template, snapshot, currentSnapshot, apply, back, issue }) {
   const [overrides, setOverrides] = useState({});
   const [id] = useState(() => insertionId(snapshot.source));
   const result = useMemo(
     () => prepareTemplate({ template, snapshot, issue, apply }, overrides, id),
-    [snapshot, template, overrides, id, apply, issue],
+    [snapshot, template, overrides, id, apply, issue, locale],
   );
 
   return (
@@ -106,36 +107,42 @@ export default function TemplateSettings({ template, snapshot, apply, back, issu
           {result.error ? (
             <p role="status">{result.error.message}</p>
           ) : (
-            <DocumentFrame key={JSON.stringify(overrides)} source={result.source} title="Образец" />
+            <DocumentFrame key={JSON.stringify(result.source)} source={result.source} title={t("Sample")} />
           )}
         </div>
       ) : (
         <PluginPreview result={result} />
       )}
-      {!apply && template.fields.length > 0 && <h3>Параметры</h3>}
-      {template.fields.map((field) => (
-        <Uniform
-          key={field.name}
-          field={field}
-          value={Object.hasOwn(overrides, field.name) ? overrides[field.name] : field.initial}
-          change={(value) => setOverrides((prev) => ({ ...prev, [field.name]: value }))}
-        />
-      ))}
-      {apply && (
-        <div className="template-actions">
-          <button type="button" className="btn btn-outline" onClick={back}>
-            Отмена
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={!!result.error}
-            onClick={() => apply(result, snapshot, template)}
-          >
-            Применить
-          </button>
-        </div>
-      )}
+      <div className="template-options">
+        {!apply && template.fields.length > 0 && <h3>{t("Parameters")}</h3>}
+        {template.fields.map((field) => (
+          <Uniform
+            key={field.name}
+            field={field}
+            value={Object.hasOwn(overrides, field.name) ? overrides[field.name] : field.initial}
+            change={(value) => setOverrides((prev) => ({ ...prev, [field.name]: value }))}
+          />
+        ))}
+        {apply && (
+          <div className="template-actions">
+            <button type="button" className="btn btn-outline" onClick={back}>
+              {t("Cancel")}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={!!result.error}
+              onClick={() => {
+                // A CodeMirror update can precede the corresponding React render.
+                const latest = prepareTemplate({ template, snapshot: currentSnapshot(), apply }, overrides, id);
+                if (!latest.error) apply(latest);
+              }}
+            >
+              {t("Apply")}
+            </button>
+          </div>
+        )}
+      </div>
     </>
   );
 }

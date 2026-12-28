@@ -1,6 +1,7 @@
+import { t, locale, language, setLanguage } from "../shared/i18n.js";
 import { useState } from "react";
 import { users, media, plugins } from "../api.js";
-import { useLibraryResource } from "../plugins/editor/library.js";
+import QuickInputSetting from "../composer/QuickInputSetting.jsx";
 import { pluginUrl, profileUrl } from "../shared/links.js";
 import { PluginFace } from "../plugins/editor/PluginCard.jsx";
 import { Feed } from "./Posts.jsx";
@@ -14,20 +15,20 @@ export function Profile({ username, section = "posts" }) {
   const { user } = useSession();
   const author = username || user.username;
   const { data: profile, error, reload } = useResource(users.profile, author);
-  if (error) return <div className="error-msg" role="alert">{error.message}</div>;
-  if (!profile) return <p role="status">Загрузка…</p>;
+  if (error) return <div className="error-msg" role="alert">{t(error.message)}</div>;
+  if (!profile) return <p role="status">{t("Loading…")}</p>;
   return (
     <>
       <ProfileHeader profile={profile} reload={reload} />
-      <div className="profile-tabs" role="tablist" aria-label="Профиль">
+      <div className="profile-tabs" role="tablist" aria-label={t("Profile")}>
         <button type="button" role="tab" aria-selected={tab === "posts"} onClick={() => setTab("posts")}>
-          Посты
+          {t("Posts")}
         </button>
         <button type="button" role="tab" aria-selected={tab === "plugins"} onClick={() => setTab("plugins")}>
-          Плагины
+          {t("Plugins")}
         </button>
       </div>
-      <section role="tabpanel" aria-label={tab === "posts" ? "Посты" : "Плагины"}>
+      <section role="tabpanel" aria-label={tab === "posts" ? t("Posts") : t("Plugins")}>
         {tab === "posts" ? <Feed username={author} /> : <ProfilePlugins username={author} />}
       </section>
     </>
@@ -38,11 +39,11 @@ function ProfilePlugins({ username }) {
   const { data, error, reload } = useResource(plugins.byAuthor, username);
   if (error) return (
     <p role="alert" className="error-msg">
-      {error.message} <button className="view-control" onClick={reload}>Повторить</button>
+      {t(error.message)} <button className="view-control" onClick={reload}>{t("Retry")}</button>
     </p>
   );
-  if (!data) return <p role="status">Загрузка…</p>;
-  if (!data.length) return <p className="muted">Пока нет плагинов</p>;
+  if (!data) return <p role="status">{t("Loading…")}</p>;
+  if (!data.length) return <p className="muted">{t("No plugins yet")}</p>;
   return (
     <div className="plugin-grid profile-plugins">
       {data.map((plugin) => (
@@ -74,7 +75,7 @@ function ProfileHeader({ profile, reload }) {
   function copyLink() {
     copy.run(async () => {
       await navigator.clipboard.writeText(profileUrl(profile.username));
-      toast("Ссылка на профиль скопирована");
+      toast(t("Profile link copied"));
     });
   }
 
@@ -98,8 +99,8 @@ function ProfileHeader({ profile, reload }) {
             <button
               type="button"
               className="view-control"
-              aria-label="Скопировать ссылку на профиль"
-              title="Скопировать ссылку на профиль"
+              aria-label={t("Copy profile link")}
+              title={t("Copy profile link")}
               disabled={copy.busy}
               onClick={copyLink}
             >
@@ -113,7 +114,7 @@ function ProfileHeader({ profile, reload }) {
         {mine ? (
           <div className="button-row">
             <button className="btn btn-sm" id="edit-profile-btn" onClick={() => navigate("profileEdit")}>
-              Edit profile
+              {t("Edit profile")}
             </button>
             {chat.device && !chat.device.plain && (
               <button
@@ -123,11 +124,11 @@ function ProfileHeader({ profile, reload }) {
                 onClick={() => setShowKeys(true)}
                 title={
                   verified
-                    ? "Export or import your encryption recovery key"
-                    : "Import a recovery key to restore message history"
+                    ? t("Export or import your encryption recovery key")
+                    : t("Import a recovery key to restore message history")
                 }
               >
-                🔑 {verified ? "Recovery key" : "Restore key"}
+                🔑 {verified ? t("Recovery key") : t("Restore key")}
               </button>
             )}
           </div>
@@ -138,28 +139,32 @@ function ProfileHeader({ profile, reload }) {
             disabled={follow.busy}
             onClick={toggleFollow}
           >
-            {profile.is_following ? "Unfollow" : "Follow"}
+            {profile.is_following ? t("Unfollow") : t("Follow")}
           </button>
         )}
       </div>
-      {follow.error && <div className="error-msg">{follow.error}</div>}
-      {copy.error && <div className="error-msg" role="alert">{copy.error}</div>}
+      {follow.error && <div className="error-msg">{t(follow.error)}</div>}
+      {copy.error && <div className="error-msg" role="alert">{t(copy.error)}</div>}
       {profile.bio && (
         <p style={{ marginTop: 12 }}>
           <Text text={profile.bio} />
         </p>
       )}
       <div className="muted" style={{ display: "flex", gap: 20, marginTop: 12, fontSize: 14 }}>
-        {["followers", "following"].map((kind) => (
-          <button
-            key={kind}
-            id={kind + "-link"}
-            className="follow-count view-control"
-            onClick={() => navigate(kind, { username: profile.username })}
-          >
-            <strong>{profile[kind + "_count"]}</strong> {kind}
-          </button>
-        ))}
+        {["followers", "following"].map((kind) => {
+          const label = kind === "followers" ? t("{count} followers") : t("{count} following");
+          const [before, after] = label.split("{count}");
+          return (
+            <button
+              key={kind}
+              id={kind + "-link"}
+              className="follow-count view-control"
+              onClick={() => navigate(kind, { username: profile.username })}
+            >
+              {before}<strong>{profile[kind + "_count"].toLocaleString(locale)}</strong>{after}
+            </button>
+          );
+        })}
       </div>
       {mine && <ProfileSettings />}
       {showKeys && <RecoveryModal close={() => setShowKeys(false)} />}
@@ -171,67 +176,28 @@ function ProfileSettings() {
   const [open, setOpen] = useState(false);
   return (
     <details className="profile-settings" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>Настройки</summary>
-      {open && <QuickInputSetting />}
+      <summary>{t("Settings")}</summary>
+      {open && (
+        <>
+          <div className="form-group">
+            <label htmlFor="language">{t("Language")}</label>
+            <select id="language" value={language} onChange={(event) => setLanguage(event.target.value)}>
+              <option value="auto">{t("Automatic")}</option>
+              <option value="ru" lang="ru">Русский</option>
+              <option value="en" lang="en">English</option>
+            </select>
+          </div>
+          <QuickInputSetting />
+        </>
+      )}
     </details>
-  );
-}
-
-function QuickInputSetting() {
-  const { data, loading, error, reload } = useLibraryResource(plugins.list);
-  const save = useTask();
-  const choices = data?.filter((item) => item.supports_quick_input) ?? [];
-  const selected = choices.find((item) => item.is_default);
-
-  function change(event) {
-    const version = event.target.value;
-    save.run(async () => {
-      await plugins.setDefault(version);
-      reload();
-    });
-  }
-
-  return (
-    <div className="form-group">
-      <label htmlFor="quick-plugin">Плагин по умолчанию</label>
-      <select
-        id="quick-plugin"
-        value={selected?.version_id ?? ""}
-        onChange={change}
-        disabled={loading || save.busy || !choices.length}
-      >
-        {data && !selected && (
-          <option value="" disabled>
-            Без плагина
-          </option>
-        )}
-        {choices.map((item) => (
-          <option key={item.id} value={item.version_id}>
-            {item.name} v{item.version} (@{item.username})
-          </option>
-        ))}
-      </select>
-      {error && (
-        <div className="error-msg" role="alert">
-          {error.message}{" "}
-          <button className="view-control" onClick={reload}>
-            Повторить
-          </button>
-        </div>
-      )}
-      {save.error && (
-        <div className="error-msg" role="alert">
-          {save.error}
-        </div>
-      )}
-    </div>
   );
 }
 
 export function EditProfile() {
   const { user, chat } = useSession();
   const { data, error } = useResource(users.profile, user.username);
-  if (error) return <div className="error-msg">Failed to load profile</div>;
+  if (error) return <div className="error-msg">{t("Failed to load profile")}</div>;
   if (!data) return null;
   return (
     <div style={{ maxWidth: 500, display: "flex", flexDirection: "column", gap: 16 }}>
@@ -252,7 +218,7 @@ function ProfileForm({ profile }) {
       run(async () => {
         const [uploaded] = await media.upload([file]);
         setAvatar(uploaded.url);
-      }, "Upload failed");
+      }, t("Upload failed"));
   }
 
   function submit(event) {
@@ -266,24 +232,24 @@ function ProfileForm({ profile }) {
         avatar_url: avatar || null,
       });
       if (form.isConnected) {
-        toast("Profile updated");
+        toast(t("Profile updated"));
         navigate("profile");
       }
-    }, "Save failed");
+    }, t("Save failed"));
   }
 
   return (
     <div className="card">
-      <h2 style={{ marginBottom: 16 }}>Edit profile</h2>
+      <h2 style={{ marginBottom: 16 }}>{t("Edit profile")}</h2>
       <form id="edit-form" onSubmit={submit}>
         <div className="form-group">
-          <label htmlFor="avatar-input">Avatar</label>
+          <label htmlFor="avatar-input">{t("Avatar")}</label>
           <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
             <div id="avatar-preview">
               <Avatar profile={{ ...profile, avatar_url: avatar }} />
             </div>
             <label className="btn btn-outline btn-sm" style={{ cursor: "pointer", margin: 0 }}>
-              Upload
+              {t("Upload")}
               <input
                 id="avatar-input"
                 type="file"
@@ -296,7 +262,7 @@ function ProfileForm({ profile }) {
           </div>
         </div>
         <div className="form-group">
-          <label htmlFor="display-name">Display name</label>
+          <label htmlFor="display-name">{t("Display name")}</label>
           <input
             id="display-name"
             name="display_name"
@@ -305,15 +271,15 @@ function ProfileForm({ profile }) {
           />
         </div>
         <div className="form-group">
-          <label htmlFor="bio">Bio</label>
+          <label htmlFor="bio">{t("Bio")}</label>
           <textarea id="bio" name="bio" rows={4} maxLength={500} defaultValue={profile.bio || ""} />
         </div>
         <div className="error-msg" id="edit-error">
-          {error}
+          {t(error)}
         </div>
         <div className="button-row" style={{ marginTop: 12 }}>
           <button className="btn" type="submit" disabled={busy}>
-            Save
+            {t("Save")}
           </button>
           <button
             className="btn btn-outline"
@@ -321,7 +287,7 @@ function ProfileForm({ profile }) {
             id="cancel-edit"
             onClick={() => navigate("profile")}
           >
-            Cancel
+            {t("Cancel")}
           </button>
         </div>
       </form>
@@ -336,16 +302,16 @@ export function FollowList({ username, page }) {
   return (
     <div>
       <button className="back-link view-control" id="back-link" onClick={() => profile(username)}>
-        ← Back to @{username}
+        ← {t("Back to @{username}", { username })}
       </button>
-      <h2 style={{ margin: "12px 0" }}>{page === "followers" ? "Followers" : "Following"}</h2>
+      <h2 style={{ margin: "12px 0" }}>{page === "followers" ? t("Followers") : t("Following")}</h2>
       <div id="users-list" className="card">
         {error ? (
-          <div className="error-msg">{error.message || "Failed to load"}</div>
+          <div className="error-msg">{t(error.message || "Failed to load")}</div>
         ) : !data ? (
-          "Loading..."
+          t("Loading...")
         ) : !data.length ? (
-          <div className="muted">Nobody here yet.</div>
+          <div className="muted">{t("Nobody here yet.")}</div>
         ) : (
           data.map((user) => (
             <div

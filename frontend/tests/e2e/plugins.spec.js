@@ -10,21 +10,28 @@ import {
   test,
 } from "./fixtures.js";
 
-const saved = "Избранное";
+const saved = "Saved Messages";
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const code = (page) => page.locator(".cm-content");
-const preview = (page) => page.frameLocator('iframe[title="Предпросмотр"]');
+const preview = (page) => page.frameLocator('iframe[title="Preview"]');
 const output = (page) => page.frameLocator(".message iframe");
 const template = (page, name) => button(page.locator(".plugin-grid"), name);
 
 async function openAdded(page, name) {
-  await button(page, "Добавленные").click();
+  await button(page, "Added").click();
   await template(page, name).click();
 }
 
 async function openSaved(page) {
   await showChats(page);
   await openChat(page, saved);
+}
+
+async function openNarrowCode(page) {
+  await button(page, "Plugins").click();
+  await expect(code(page)).toBeInViewport();
+  await expect(code(page)).toBeEditable();
+  await button(page, "Plugins").click();
 }
 
 async function source(page, tab, text) {
@@ -55,7 +62,7 @@ test("saved chat is pinned, private, unique and shared between the owner's devic
   await expect(output(second).locator("body")).toHaveText("Private note");
   await openChat(page, peer.username);
   await expect(messages(page)).toHaveCount(0);
-  await expect(button(page, "Плагины")).toHaveCount(0);
+  await expect(button(page, "Plugins")).toHaveCount(0);
   await createDirectChat(page, { ...owner, displayName: saved });
   await expect(chatItem(page, saved)).toHaveCount(1);
   await expect(output(page).locator("body")).toHaveText("Private note");
@@ -72,25 +79,25 @@ test("one saved document combines three templates, previews and survives reload"
   await openSaved(page);
   await composer(page).fill("свет");
   await composer(page).press("ControlOrMeta+a");
-  await button(page, "Плагины").click();
+  await button(page, "Plugins").click();
   await openAdded(page, "Волна");
   await page.locator('input[type="range"]').first().press("End");
-  await button(page, "Применить").click();
+  await button(page, "Apply").click();
   await expect(page.locator(".plugin-library")).toHaveCount(0);
   await expect(messages(page)).toHaveCount(0);
   await expect(code(page)).toContainText("свет");
   await page.keyboard.insertText(" рядом ");
   for (const name of ["Счётчик", "Открытка"]) {
-    await button(page, "Плагины").click();
+    await button(page, "Plugins").click();
     await openAdded(page, name);
-    await button(page, "Применить").click();
+    await button(page, "Apply").click();
   }
-  await button(page, "Предпросмотр").click();
+  await button(page, "Preview").click();
   await expect(preview(page).locator("body")).toContainText("свет рядом Нравится");
   await preview(page).locator("button").click();
   await expect(preview(page).locator("b")).toHaveText("1");
   await expect(preview(page).locator("section")).toContainText("С днём рождения!");
-  await button(page, "Отправить").click();
+  await button(page, "Send").click();
   await expect(output(page).locator("b")).toHaveText("0");
   await expect(chatItem(page, saved)).not.toContainText("getElementById");
   if (process.env.E2E_ENCRYPTED_WEB_CHAT === "true") {
@@ -111,18 +118,18 @@ test("one saved document combines three templates, previews and survives reload"
   ).toBe(200);
   await output(page).locator("button").click();
   await expect(output(page).locator("b")).toHaveText("1");
-  await expect(button(page, "Код в черновик")).toHaveCount(0);
-  await expect(button(page, "Свернуть")).toHaveCount(0);
+  await expect(button(page, "Edit a copy")).toHaveCount(0);
+  await expect(button(page, "Collapse")).toHaveCount(0);
   await output(page).locator("button").click({ button: "right" });
   await expect(page.locator("#msg-ctx-menu")).toBeInViewport({ ratio: 1 });
-  await button(page, "Свернуть").click();
+  await button(page, "Collapse").click();
   await expect(messages(page).locator("iframe")).toHaveCount(0);
   await expect(messages(page)).toContainText("свет рядом");
   await messages(page).locator(".message-text").click({ button: "right" });
-  await button(page, "Показать").click();
+  await button(page, "Show").click();
   await expect(output(page).locator("b")).toHaveText("0");
   await messages(page).locator(".message-meta").click({ button: "right" });
-  await button(page, "Код в черновик").click();
+  await button(page, "Edit a copy").click();
   await expect(code(page)).toContainText("<section");
 });
 
@@ -145,16 +152,17 @@ async function framePixel(frame) {
 test("saving a composed counter as a template preserves independent nested contexts", async ({ app }) => {
   const page = await app.newPage(await app.createAccount("nested"));
   await openSaved(page);
-  await button(page, "Плагины").click();
+  await button(page, "Plugins").click();
   await openAdded(page, "Счётчик");
-  await button(page, "Применить").click();
-  await button(page, "Плагины").click();
-  await button(page, "Создать стикер").click();
-  await page.getByLabel("Название", { exact: true }).fill("Копия");
-  await button(page, "Выпустить v1").click();
+  await button(page, "Apply").click();
+  await button(page, "Plugins").click();
+  await button(page, "Mine").click();
+  await button(page, "Create sticker").click();
+  await page.getByLabel("Title", { exact: true }).fill("Копия");
+  await button(page, "Release v1").click();
   await template(page, "Копия").click();
-  await button(page, "Применить").click();
-  await button(page, "Отправить").click();
+  await button(page, "Apply").click();
+  await button(page, "Send").click();
   const buttons = output(page).locator("button");
   await expect(buttons).toHaveCount(2);
   await buttons.last().click();
@@ -169,10 +177,10 @@ test("plugin background follows the bubble unless the document specifies a color
   });
   await openSaved(page);
   for (const css of ["", "body { background: #e46432; }"]) {
-    await button(page, "Редактор кода").click();
+    await openNarrowCode(page);
     await source(page, "HTML", "<span>Test</span>");
     if (css) await source(page, "CSS", css);
-    await button(page, "Отправить").click();
+    await button(page, "Send").click();
     const bubble = messages(page).last().locator(".message-bubble");
     const frame = bubble.locator("iframe");
     await expect(frame.contentFrame().locator("span")).toHaveText("Test");
@@ -192,10 +200,10 @@ test("message frames fit their content and only scroll when requested", async ({
     viewport: { width: 494, height: 800 },
   });
   await openSaved(page);
-  await button(page, "Редактор кода").click();
+  await openNarrowCode(page);
   await source(page, "HTML", "<div>Привет</div>");
   await source(page, "CSS", "body { width: 100%; margin-block: 10px } div { height: 24px }");
-  await button(page, "Отправить").click();
+  await button(page, "Send").click();
 
   const body = output(page).locator("body");
   await expect(body).toHaveText("Привет");
@@ -223,7 +231,7 @@ test("source tabs, sandbox boundaries and literal text in a narrow viewport", as
   });
   await openSaved(page);
   await expect(page.locator("#chat-list")).toBeHidden();
-  await button(page, "К списку чатов").click();
+  await button(page, "Back to chats").click();
   await expect(page.locator("#chat-list")).toBeVisible();
   await expect(page.locator("#chat-main")).toBeHidden();
   await openChat(page, saved);
@@ -232,24 +240,25 @@ test("source tabs, sandbox boundaries and literal text in a narrow viewport", as
   await button(page, "Send").click();
   await expect(output(page).locator("body")).toHaveText(literal);
   await expect(output(page).locator("body")).toContainText(literal, { useInnerText: true });
-  await button(page, "Редактор кода").click();
-  await button(page, "Плагины").click();
+  await button(page, "Plugins").click();
+  await expect(code(page)).toBeInViewport();
+  await expect(code(page)).toBeEditable();
   await expect(page.locator(".plugin-library")).toBeInViewport({ ratio: 0.99 });
   const panel = page.locator(".plugin-library");
   const field = await code(page).boundingBox();
   expect((await panel.boundingBox()).y).toBeGreaterThanOrEqual(field.y + field.height - 1);
   await page.setViewportSize({ width: 1028, height: 720 });
   await expect(page.locator("#chat-list")).toBeVisible();
-  await expect(button(page, "К списку чатов")).toBeHidden();
+  await expect(button(page, "Back to chats")).toBeHidden();
   const wideField = await code(page).boundingBox();
   expect((await panel.boundingBox()).x).toBeGreaterThanOrEqual(wideField.x + wideField.width - 1);
   await page.setViewportSize({ width: 510, height: 720 });
   await expect(page.locator("#chat-list")).toBeHidden();
-  await expect(button(page, "К списку чатов")).toBeVisible();
+  await expect(button(page, "Back to chats")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await openAdded(page, "Волна");
-  await expect(button(page, "Применить")).toBeDisabled();
-  await button(page, "Закрыть плагины").click();
+  await expect(button(page, "Apply")).toBeDisabled();
+  await button(page, "Plugins").click();
   await source(page, "HTML", "<strong>Demo</strong>");
   await source(page, "CSS", "strong { color: lime; }");
   await source(
@@ -260,11 +269,11 @@ test("source tabs, sandbox boundaries and literal text in a narrow viewport", as
     try { localStorage.length; } catch { out.textContent += " private"; }
     fetch("/api/auth/me").catch(() => out.textContent += " offline");`,
   );
-  await button(page, "Предпросмотр").click();
+  await button(page, "Preview").click();
   await expect(preview(page).locator("strong")).toHaveText("Demo isolated private offline");
   await expect(preview(page).locator("strong")).toHaveCSS("color", "rgb(0, 255, 0)");
-  await expect(button(page, "Отправить")).toBeInViewport({ ratio: 1 });
-  await button(page, "Отправить").click();
+  await expect(button(page, "Send")).toBeInViewport({ ratio: 1 });
+  await button(page, "Send").click();
   await expect(output(page).last().locator("strong")).toHaveText("Demo isolated private offline");
   await expect(page.locator("#chat-messages iframe").last()).toHaveAttribute("sandbox", "allow-scripts");
 });
@@ -272,8 +281,8 @@ test("source tabs, sandbox boundaries and literal text in a narrow viewport", as
 test("send checks all three tabs without running the draft or opening preview", async ({ app }) => {
   const page = await app.newPage(await app.createAccount("static"));
   await openSaved(page);
-  await button(page, "Редактор кода").click();
-  const send = button(page, "Отправить");
+  await button(page, "Code editor").click();
+  const send = button(page, "Send");
   const error = page.locator(".document-composer [role=alert]");
   await source(page, "HTML", "<b>Работает</b>");
   await expect(send).toBeEnabled();
@@ -289,11 +298,11 @@ test("send checks all three tabs without running the draft or opening preview", 
   await expect(send).toBeDisabled();
   await source(page, "CSS", "b { color: red; }");
   await source(page, "JavaScript", "const value = 1;\nconst value = 2;");
-  await expect(error).toContainText("JavaScript — строка 2");
+  await expect(error).toContainText("JavaScript — line 2");
   await expect(send).toBeDisabled();
-  await button(page, "Предпросмотр").click();
+  await button(page, "Preview").click();
   await expect(send).toBeDisabled();
-  await button(page, "Закрыть предпросмотр").click();
+  await button(page, "Close preview").click();
   await expect(send).toBeDisabled();
   await expect(page.locator(".cm-lintRange-error")).toBeVisible();
   await source(page, "JavaScript", "document.querySelector('b').textContent = 'Готово'");
@@ -310,7 +319,7 @@ test("runtime errors stop only the affected message and restart from its origina
     viewport: { width: 390, height: 800 },
   });
   await openSaved(page);
-  await button(page, "Редактор кода").click();
+  await openNarrowCode(page);
   await source(page, "HTML", "<button id='count'>0</button><button id='fail'>Ошибка</button>");
   await source(
     page,
@@ -318,22 +327,23 @@ test("runtime errors stop only the affected message and restart from its origina
     [
       "const count = document.querySelector('#count');",
       "count.onclick = () => ++count.textContent;",
-      "document.querySelector('#fail').onclick = () => { throw Error('button failed') };",
-      "count.ondblclick = () => Promise.reject(new Error('promise failed'));",
+      // Report failures after the click completes. The handler removes the entire frame.
+      "document.querySelector('#fail').onclick = () => requestAnimationFrame(() => { throw Error('button failed') });",
+      "count.ondblclick = () => requestAnimationFrame(() => Promise.reject(new Error('promise failed')));",
     ].join("\n"),
   );
-  await button(page, "Отправить").click();
+  await button(page, "Send").click();
   const message = messages(page).first();
   const id = await message.getAttribute("data-message-id");
   const count = output(page).locator("#count");
   const alert = message.getByRole("alert");
-  const restart = message.getByRole("button", { name: "Перезапустить" });
+  const restart = message.getByRole("button", { name: "Restart" });
   await count.click();
   await expect(count).toHaveText("1");
   await output(page).locator("#fail").click();
-  await expect(alert).toContainText("Ошибка выполнения");
+  await expect(alert).toContainText("Runtime error");
   await expect(alert).toContainText("button failed");
-  await expect(alert).toContainText("строка 3");
+  await expect(alert).toContainText("line 3");
   await expect(message.locator("iframe")).toHaveCount(0);
   await restart.click();
   await expect(count).toHaveText("0");
@@ -348,13 +358,13 @@ test("runtime errors stop only the affected message and restart from its origina
 });
 
 test("live preview keeps typing focus and recovers from syntax errors in each tab", async ({ app }) => {
-  const page = await app.newPage(await app.createAccount("live"), { viewport: { width: 390, height: 800 } });
+  const page = await app.newPage(await app.createAccount("live"));
   await openSaved(page);
-  await button(page, "Редактор кода").click();
-  await button(page, "Предпросмотр").click();
-  const error = page.locator(".document-preview [role=alert]");
+  await button(page, "Code editor").click();
+  await button(page, "Preview").click();
+  const error = page.locator(".document-composer .source-error");
   const mark = page.locator(".cm-lintRange-error");
-  await expect(error).toContainText("Добавьте HTML или JavaScript");
+  await expect(error).toContainText("Add HTML or JavaScript");
   await expect(code(page)).toBeFocused();
   await page.keyboard.insertText("<b>Первый</b>");
   await expect(preview(page).locator("b")).toHaveText("Первый");
@@ -364,7 +374,7 @@ test("live preview keeps typing focus and recovers from syntax errors in each ta
   await expect(mark).toBeVisible();
   await expect(preview(page).locator("b")).toHaveText("Первый");
   await source(page, "HTML", "<b>Второй");
-  await expect(error).toContainText("Пропущен закрывающий тег </b>");
+  await expect(error).toContainText("Missing closing tag </b>");
   await expect(preview(page).locator("b")).toHaveText("Первый");
   await source(page, "HTML", "<b>Второй</b>");
   await expect(preview(page).locator("b")).toHaveText("Второй");
@@ -376,13 +386,13 @@ test("live preview keeps typing focus and recovers from syntax errors in each ta
   await page.keyboard.insertText(" }");
   await expect(preview(page).locator("b")).toHaveCSS("color", "rgb(255, 0, 0)");
   await source(page, "JavaScript", "const value = 5;\nconst = 2;");
-  await expect(error).toContainText("JavaScript — строка 2");
+  await expect(error).toContainText("JavaScript — line 2");
   await expect(mark).toBeVisible();
   await source(page, "JavaScript", "document.querySelector('b').textContent = 'Готово'");
   await expect(preview(page).locator("b")).toHaveText("Готово");
   await expect(error).toHaveCount(0);
   await expect(code(page)).toBeFocused();
-  await button(page, "Закрыть предпросмотр").click();
+  await button(page, "Close preview").click();
   await expect(page.locator(".document-preview")).toHaveCount(0);
   await expect(messages(page)).toHaveCount(0);
 });
@@ -390,22 +400,22 @@ test("live preview keeps typing focus and recovers from syntax errors in each ta
 test("a failing script leaves the previous interactive preview running", async ({ app }) => {
   const page = await app.newPage(await app.createAccount("livejs"));
   await openSaved(page);
-  await button(page, "Редактор кода").click();
+  await button(page, "Code editor").click();
   await source(page, "HTML", "<button>0</button>");
   await source(
     page,
     "JavaScript",
     "const b = document.querySelector('button'); b.onclick = () => ++b.textContent;",
   );
-  await button(page, "Предпросмотр").click();
+  await button(page, "Preview").click();
   const counter = preview(page).locator("button");
   await counter.click();
   await expect(counter).toHaveText("1");
   await source(page, "JavaScript", "document.body.replaceChildren();\nthrow Error('preview failed')");
-  const error = page.locator(".document-preview [role=alert]");
+  const error = page.locator(".document-composer .source-error");
   await expect(error).toContainText("preview failed");
-  await expect(button(page, "Отправить")).toBeEnabled();
-  await expect(error).toContainText("строка 2");
+  await expect(button(page, "Send")).toBeEnabled();
+  await expect(error).toContainText("line 2");
   await expect(counter).toHaveText("1");
   await counter.click();
   await expect(counter).toHaveText("2");
@@ -422,11 +432,11 @@ test("the sticker page previews edits independently and returns to the message o
     viewport: { width: 390, height: 844 },
   });
   await openSaved(page);
-  await button(page, "Редактор кода").click();
+  await openNarrowCode(page);
   await source(page, "HTML", "<b>Черновик сообщения</b>");
-  await button(page, "Плагины").click();
-  await button(page, "Создать стикер").click();
-  const editor = page.getByRole("region", { name: "Редактор плагина" });
+  await button(page, "Plugins").click();
+  await button(page, "Create sticker").click();
+  const editor = page.getByRole("region", { name: "Plugin editor" });
   await expect(editor).toBeVisible();
   await expect(page.locator(".chat-layout")).toBeHidden();
   await expect(editor.locator(".cm-content")).toHaveText("<b>Черновик сообщения</b>");
@@ -439,8 +449,15 @@ test("the sticker page previews edits independently and returns to the message o
   await source(page, "JavaScript", 'document.querySelector("b").textContent = "Готово"');
   await expect(preview(editor).locator("b")).toHaveText("Готово");
   await expect(editor.getByRole("alert")).toHaveCount(0);
-  await button(page, "Вернуться к библиотеке").click();
-  await expect(button(page, "Создать стикер")).toBeVisible();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await button(page, "Back to library").click();
+  await expect(editor).toBeVisible();
+  page.once("dialog", (dialog) => dialog.accept());
+  await button(page, "Back to library").click();
+  await expect(button(page, "Create sticker")).toBeVisible();
+  await expect(code(page)).toHaveText("<b>Черновик сообщения</b>");
+  await page.goBack();
+  await expect(page.locator(".plugin-library")).toBeHidden();
   await expect(code(page)).toHaveText("<b>Черновик сообщения</b>");
   await expect(messages(page)).toHaveCount(0);
 });
@@ -448,33 +465,33 @@ test("the sticker page previews edits independently and returns to the message o
 test("a server template applies once, escapes text and remains editable as source", async ({ app }) => {
   const page = await app.newPage(await app.createAccount("template"));
   await openSaved(page);
-  await button(page, "Редактор кода").click();
+  await button(page, "Code editor").click();
   await source(page, "HTML", '<em id="{{id}}">{{text}}</em>');
   await source(page, "CSS", "#{{id}} { color: {{color}}; }");
-  await button(page, "Плагины").click();
-  await button(page, "Создать стикер").click();
-  await page.getByLabel("Название").fill("Курсив");
+  await button(page, "Plugins").click();
+  await button(page, "Create sticker").click();
+  await page.getByLabel("Title").fill("Курсив");
   await expect(page.locator(".plugin-page .uniform input[type=text]")).toHaveCount(1);
-  await button(page, "Выпустить v1").click();
+  await button(page, "Release v1").click();
   await expect(button(page, "Курсив")).toBeVisible();
   await expect(messages(page)).toHaveCount(0);
   await reloadSignedIn(page);
   await openSaved(page);
-  await button(page, "Плагины").click();
+  await button(page, "Plugins").click();
   await button(page, "Курсив").click();
   await page.locator('.uniform input[type="text"]').fill("<strong>Привет</strong>");
-  await button(page, "Применить").click();
+  await button(page, "Apply").click();
   await expect(code(page)).not.toContainText("{{");
   await expect(page.locator(".uniform")).toHaveCount(0);
-  await button(page, "Предпросмотр").click();
+  await button(page, "Preview").click();
   await expect(preview(page).locator("em")).toHaveText("<strong>Привет</strong>");
   await expect(preview(page).locator("strong")).toHaveCount(0);
-  await button(page, "Закрыть предпросмотр").click();
+  await button(page, "Close preview").click();
   await source(page, "JavaScript", "throw Error('error in my document')");
-  await button(page, "Предпросмотр").click();
+  await button(page, "Preview").click();
   await expect(page.locator(".plugin-error")).toContainText("error in my document");
-  await button(page, "Закрыть предпросмотр").click();
+  await button(page, "Close preview").click();
   await source(page, "JavaScript", "document.querySelector('em').textContent = 'Готово'");
-  await button(page, "Отправить").click();
+  await button(page, "Send").click();
   await expect(output(page).locator("em")).toHaveText("Готово");
 });

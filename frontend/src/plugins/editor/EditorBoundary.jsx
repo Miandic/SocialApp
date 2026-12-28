@@ -1,10 +1,11 @@
+import { t } from "../../shared/i18n.js";
 import { Component, createRef, Suspense } from "react";
 import { editorForAttempt } from "./loadEditor.js";
 
 export default class EditorBoundary extends Component {
   getEditor = this.props.loadEditor ?? editorForAttempt;
   state = { failed: false, Editor: this.getEditor() };
-  recovery = createRef();
+  recovery = this.props.draft?.recovery ?? createRef();
 
   static getDerivedStateFromError() {
     return { failed: true };
@@ -22,18 +23,18 @@ export default class EditorBoundary extends Component {
     if (failed) {
       return (
         <section className="editor-failure" role="alert">
-          <strong>Не удалось открыть редактор</strong>
-          {!this.props.loadEditor && <p>Попробуйте ещё раз или вернитесь к обычному сообщению.</p>}
+          <strong>{t("Could not open the editor")}</strong>
+          {!this.props.loadEditor && <p>{t("Try again or return to the plain message.")}</p>}
           <div className="button-row">
             <button
               type="button"
               className="btn btn-sm"
               onClick={() => this.setState({ failed: false, Editor: this.getEditor() })}
             >
-              Повторить
+              {t("Retry")}
             </button>
             <button type="button" className="btn btn-sm btn-outline" onClick={cancel}>
-              {this.props.loadEditor ? "Вернуться к библиотеке" : "Вернуться к тексту"}
+              {this.props.loadEditor ? t("Back to library") : t("Return to text")}
             </button>
           </div>
         </section>
@@ -43,7 +44,7 @@ export default class EditorBoundary extends Component {
       <Suspense
         fallback={
           <div className="chat-status" role="status">
-            Открываем редактор…
+            {t("Opening editor…")}
           </div>
         }
       >

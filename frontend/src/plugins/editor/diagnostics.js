@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n.js";
 import { ensureSyntaxTree, language } from "@codemirror/language";
 import { diagnosticCount, setDiagnostics } from "@codemirror/lint";
 import { parse } from "acorn";
@@ -13,7 +14,7 @@ function scriptIssue(doc) {
       tab: "js",
       line: error.loc.line,
       column: error.loc.column + 1,
-      message: error.message.replace(/ \(\d+:\d+\)$/, ""),
+      message: t(error.message.replace(/ \(\d+:\d+\)$/, "")),
     };
   }
 }
@@ -24,8 +25,8 @@ const optionalEnd = new Set(
 );
 
 function problem(node, doc) {
-  if (node.name === "MismatchedCloseTag") return "Закрывающий тег не соответствует открывающему.";
-  if (node.name === "IncompleteTag" || node.name === "IncompleteCloseTag") return "Незавершённый тег.";
+  if (node.name === "MismatchedCloseTag") return t("The closing tag does not match the opening tag.");
+  if (node.name === "IncompleteTag" || node.name === "IncompleteCloseTag") return t("Incomplete tag.");
   if (node.name === "OpenTag") {
     const tag = node.node;
     const name = tag.getChild("TagName");
@@ -37,14 +38,14 @@ function problem(node, doc) {
       !["CloseTag", "MismatchedCloseTag", "IncompleteCloseTag"].includes(last.name)
     ) {
       const text = doc.sliceString(name.from, name.to);
-      if (!optionalEnd.has(text.toLowerCase())) return "Пропущен закрывающий тег </" + text + ">.";
+      if (!optionalEnd.has(text.toLowerCase())) return t("Missing closing tag </{tag}>.", { tag: text });
     }
   }
-  if (node.name === "Declaration" && node.node.lastChild?.name === ":") return "Пропущено значение свойства.";
+  if (node.name === "Declaration" && node.node.lastChild?.name === ":") return t("Missing property value.");
   if (!node.type.isError) return null;
-  if (node.from === doc.length) return "Неожиданный конец кода. Проверьте скобки и кавычки.";
+  if (node.from === doc.length) return t("Unexpected end of code. Check brackets and quotes.");
   const token = doc.sliceString(node.from, Math.min(node.from + 24, Math.max(node.to, node.from + 1)));
-  return token.trim() ? "Синтаксическая ошибка около «" + token + "»." : "Синтаксическая ошибка.";
+  return token.trim() ? t("Syntax error near “{token}”.", { token }) : t("Syntax error.");
 }
 
 // Inactive tabs can have a partially parsed tree. Check the entire document before running it.

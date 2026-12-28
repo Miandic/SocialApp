@@ -39,7 +39,50 @@
         if (event.source !== parent || !event.ports[0]) return;
         window.removeEventListener("message", initialize);
         const port = event.ports[0];
-        const { html, css, js, runtime, menu } = event.data;
+        const { html, css, js, runtime, menu, scriptError } = event.data;
+        // Chrome may omit contextmenu on a held button. Recognize the same
+        // gesture for native touches and for the scaled viewport fallback.
+        let press, held = false;
+        function cancelPress() {
+          clearTimeout(press?.timer);
+          press = null;
+        }
+        function touch(type, x, y) {
+          if (type === "pointermove") {
+            if (press && Math.hypot(x - press.x, y - press.y) > 10) cancelPress();
+            return;
+          }
+          cancelPress();
+          if (type !== "pointerdown") return;
+          held = false;
+          press = {
+            x, y,
+            timer: setTimeout(() => {
+              held = true;
+              port.postMessage({ type: "contextmenu", x, y });
+            }, 500),
+          };
+        }
+        // A touch stays on its initial target until release or cancellation,
+        // even if the browser starts scrolling and stops sending coordinates.
+        const contacts = new Map();
+        port.onmessage = ({ data }) => {
+          const { type, pointerId, pointerType, isPrimary, x, y } = data;
+          if (menu && pointerType === "touch" && isPrimary && type !== "click") touch(type, x, y);
+          const target = contacts.get(pointerId) ?? (type !== "pointercancel" && document.elementFromPoint(x, y));
+          if (type === "pointerup" || type === "pointercancel") contacts.delete(pointerId);
+          if (!target) return;
+          if (type === "pointerdown" && pointerType === "touch") contacts.set(pointerId, target);
+          if (type === "click") {
+            if ((held && pointerType === "touch") || target.closest(":disabled")) return;
+            target.focus?.({ preventScroll: true });
+          }
+          target.dispatchEvent(new PointerEvent(type, {
+            bubbles: true, cancelable: type !== "pointercancel", composed: true, view: window,
+            clientX: x, clientY: y, pointerId, pointerType, isPrimary,
+            button: data.button, buttons: data.buttons, pressure: data.pressure, detail: data.detail,
+          }));
+        };
         // Native events stop at the iframe. Only forward trusted gestures, never actions.
         if (menu) {
           window.addEventListener(
@@ -47,22 +90,37 @@
             (event) => {
               if (!event.isTrusted) return;
               event.preventDefault();
+              cancelPress();
+              if (held) return;
+              held = event.pointerType === "touch";
               port.postMessage({ type: "contextmenu", x: event.clientX, y: event.clientY });
             },
             true,
           );
-          window.addEventListener(
-            "pointerdown",
-            (event) => {
-              if (event.isTrusted) port.postMessage({ type: "dismiss" });
-            },
-            true,
-          );
+          for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
+            window.addEventListener(type, (event) => {
+              if (!event.isTrusted) return;
+              if (type === "pointerdown") {
+                held = false;
+                port.postMessage({ type: "dismiss" });
+              }
+              if (event.pointerType === "touch" && event.isPrimary)
+                touch(type, event.clientX, event.clientY);
+            }, true);
+          }
+          for (const type of ["mousedown", "click"]) {
+            window.addEventListener(type, (event) => {
+              if (held && event.isTrusted && event.detail) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+              }
+            }, true);
+          }
         }
         const fail = (message, line, column) =>
           port.postMessage({ error: String(message).slice(0, 180), line, column });
         window.addEventListener("error", (event) =>
-          fail(event.message || "Ошибка JavaScript", event.lineno, event.colno),
+          fail(event.message || scriptError, event.lineno, event.colno),
         );
         window.addEventListener("unhandledrejection", (event) => fail(event.reason));
         document.addEventListener(
@@ -88,7 +146,7 @@
           document.head.append(style);
           document.body.replaceChildren(template.content);
           const { body, documentElement: root } = document;
-          let previousHeight;
+          let previousHeight, previousDensity;
           const reportSize = () => {
             // The root box includes body margins and can shrink below the current iframe height.
             let height = root.getBoundingClientRect().height;
@@ -98,9 +156,13 @@
               if (root.scrollHeight > root.clientHeight) height = Math.max(height, root.scrollHeight);
             }
             height = Math.ceil(height);
-            if (height !== previousHeight) port.postMessage({ height });
+            if (height === previousHeight && devicePixelRatio === previousDensity) return;
+            port.postMessage({ height });
             previousHeight = height;
+            previousDensity = devicePixelRatio;
           };
+          // Changing the emulated density can resize just the sandbox viewport.
+          window.addEventListener("resize", reportSize);
           const observer = new ResizeObserver(reportSize);
           observer.observe(root);
           observer.observe(body);

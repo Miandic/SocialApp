@@ -1,3 +1,4 @@
+import { t } from "../shared/i18n.js";
 import { useEffect, useReducer, useState } from "react";
 import { mergeMessages } from "./messages.js";
 
@@ -65,7 +66,7 @@ export function useHistory(chat, client, revision) {
     const unsubscribe = client.subscribe((event) => {
       if (event.chat_id !== id) return;
       if (event.type === "typing") {
-        setTyping(event.username + " is typing...");
+        setTyping(t("{name} is typing...", { name: event.username }));
         clearTimeout(timer);
         timer = setTimeout(() => setTyping(""), 2000);
       } else {

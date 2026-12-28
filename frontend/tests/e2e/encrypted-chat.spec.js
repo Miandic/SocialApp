@@ -4,6 +4,28 @@ import {
 
 test.skip(process.env.E2E_ENCRYPTED_WEB_CHAT !== "true", "requires encrypted web chat");
 
+test("a missing copy on a pending device is explained separately from a broken plugin", async ({ app }) => {
+  const account = await app.createAccount("pending");
+  const first = await app.newPage(account);
+  const pending = await app.newPage(account, { viewport: { width: 390, height: 844 } });
+  await expect(pending.locator("#device-pending-status")).toBeVisible();
+  for (const page of [first, pending]) {
+    await showChats(page);
+    await openChat(page, "Saved Messages");
+  }
+  const button = (name) => pending.getByRole("button", { name, exact: true });
+  await button("Plugins").click();
+  await button("Added").click();
+  await button("Счётчик").click();
+  await button("Apply").click();
+  await button("Send").click();
+  await expect(pending.locator(".message-text")).toContainText("Confirm this device");
+  await expect(pending.locator(".message iframe")).toHaveCount(0);
+  const counter = first.frameLocator(".message iframe").getByRole("button");
+  await counter.click();
+  await expect(counter).toHaveText("Нравится 1");
+});
+
 test("a verified device approves a second device and transfers its encrypted history", async ({ app }) => {
   const [owner, peer] = await Promise.all([app.createAccount("sync"), app.createAccount("sync_peer")]);
   const first = await app.newPage(owner);

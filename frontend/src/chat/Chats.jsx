@@ -1,3 +1,4 @@
+import { t } from "../shared/i18n.js";
 import { useEffect, useRef, useState } from "react";
 import { messenger } from "../api.js";
 import { preloadEditor } from "../plugins/editor/loadEditor.js";
@@ -9,9 +10,9 @@ import NewChat from "./NewChat.jsx";
 import Conversation from "./Conversation.jsx";
 
 function conversationInfo(chat, userId) {
-  if (chat.is_saved) return { ...chat, title: "Избранное" };
+  if (chat.is_saved) return { ...chat, title: t("Saved Messages") };
   const other = !chat.is_group && chat.members.find((member) => member.user_id !== userId);
-  const title = chat.is_group ? chat.name || "Group Chat" : other?.display_name || other?.username || "Chat";
+  const title = chat.is_group ? chat.name || t("Group Chat") : other?.display_name || other?.username || t("Chat");
   return { ...chat, title, other };
 }
 
@@ -86,8 +87,8 @@ function ChatItem({ chat, active, select }) {
   const preview = last
     ? (chat.is_saved ? "" : last.sender_username + ": ") + previewText(last.content, last.message_type)
     : chat.is_saved
-      ? "Заметки и плагины"
-      : "No messages yet";
+      ? t("Notes and plugins")
+      : t("No messages yet");
   return (
     <div
       className={"chat-item" + (active ? " chat-item-active" : "")}
@@ -128,6 +129,7 @@ export default function Chats({ chatId }) {
   const failed = chat.error || status === "error";
 
   function select(item) {
+    if (item.id === selected.id) return;
     setSelected((previous) => ({ id: item.id, initial: item, key: previous.key + 1 }));
   }
 
@@ -135,27 +137,27 @@ export default function Chats({ chatId }) {
     <div className="chat-layout" data-open={!!conversation && !!chat.client}>
       <div className="chat-sidebar">
         <div className="chat-sidebar-header">
-          <h3>Chats</h3>
+          <h3>{t("Chats")}</h3>
           <button
             className="btn btn-sm"
             id="new-chat-btn"
             disabled={!chat.client}
             onClick={() => setCreating(true)}
           >
-            + New
+            {t("+ New")}
           </button>
         </div>
         <div id="chat-list" className="chat-list">
           {failed ? (
             <div className="chat-status">
-              <p role="status">{chat.error ? "Couldn’t finish chat setup." : "Failed to load chats."}</p>
+              <p role="status">{chat.error ? t("Couldn’t finish chat setup.") : t("Failed to load chats.")}</p>
               <button className="btn btn-sm btn-outline" onClick={chat.error ? chat.restart : refresh}>
-                Retry
+                {t("Retry")}
               </button>
             </div>
           ) : status === "loading" ? (
             <p className="chat-status" role="status">
-              Loading chats…
+              {t("Loading chats…")}
             </p>
           ) : chats.length ? (
             chats.map((item) => (
@@ -168,9 +170,9 @@ export default function Chats({ chatId }) {
             ))
           ) : (
             <div className="chat-status" style={{ textAlign: "center", fontSize: 14 }}>
-              No chats yet.
+              {t("No chats yet.")}
               <br />
-              Click "+ New" to start a conversation.
+              {t("Click \"+ New\" to start a conversation.")}
             </div>
           )}
         </div>
@@ -186,7 +188,7 @@ export default function Chats({ chatId }) {
           />
         ) : (
           <div className="chat-empty">
-            <p>Select a chat or start a new conversation</p>
+            <p>{t("Select a chat or start a new conversation")}</p>
           </div>
         )}
       </div>

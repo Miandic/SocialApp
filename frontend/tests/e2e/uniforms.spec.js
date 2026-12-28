@@ -57,24 +57,24 @@ test("insertion formats data once, keeps JS types and handles legacy schema valu
 
 async function library(page) {
   await showChats(page);
-  await openChat(page, "Избранное");
-  await button(page, "Плагины").click();
+  await openChat(page, "Saved Messages");
+  await button(page, "Plugins").click();
 }
 
 async function startPlugin(page, name) {
   await library(page);
-  await button(page, "Создать стикер").click();
-  await page.getByLabel("Название", { exact: true }).fill(name);
+  await button(page, "Create sticker").click();
+  await page.getByLabel("Title", { exact: true }).fill(name);
   await tab(page, "Uniforms").click();
 }
 
 async function add(page, name, label, type, initial) {
-  await button(page, "+ Добавить параметр").click();
+  await button(page, "+ Add parameter").click();
   const form = page.locator(".uniform-form");
-  await form.getByLabel("Имя", { exact: true }).fill(name);
-  await form.getByRole("combobox", { name: "Тип", exact: true }).selectOption(type);
-  await form.getByLabel("Подпись", { exact: true }).fill(label);
-  if (initial !== undefined) await form.getByLabel("По умолчанию").fill(initial);
+  await form.getByLabel("Name", { exact: true }).fill(name);
+  await form.getByRole("combobox", { name: "Type", exact: true }).selectOption(type);
+  await form.getByLabel("Label", { exact: true }).fill(label);
+  if (initial !== undefined) await form.getByLabel("Default").fill(initial);
   return form;
 }
 
@@ -95,7 +95,7 @@ test("authors rename parameters across tabs, get completions and see undeclared 
   await write(page, "JavaScript", "const value = {{heading}};");
   await tab(page, "Uniforms").click();
   await page.locator(".uniform-summary [aria-expanded]").click();
-  await page.getByLabel("Имя", { exact: true }).fill("title");
+  await page.getByLabel("Name", { exact: true }).fill("title");
   for (const language of ["JavaScript", "CSS", "HTML"]) {
     await tab(page, language).click();
     const editor = page.locator(".plugin-page .cm-content");
@@ -110,9 +110,9 @@ test("authors rename parameters across tabs, get completions and see undeclared 
   await write(page, "HTML", "<b>{{missing}}</b>");
   await expect(page.getByRole("alert")).toContainText("{{missing}}");
   await expect(page.locator(".cm-lintRange-error")).toBeVisible();
-  await expect(button(page, "Выпустить v1")).toBeDisabled();
+  await expect(button(page, "Release v1")).toBeDisabled();
   await tab(page, "Uniforms").click();
-  await button(page, "Удалить параметр title").click();
+  await button(page, "Delete parameter title").click();
   await expect(page.locator(".uniform-row")).toHaveCount(0);
 });
 
@@ -132,17 +132,17 @@ test("a released scheme works on another device with two texts, unrestricted num
   await add(author, "body", "Описание поля", "String", "Текст");
   await add(author, "value", "Число", "Float", "-35.75");
   const slider = await add(author, "size", "Размер", "Integer", "14");
-  await slider.getByLabel("Способ ввода").selectOption("range");
-  await slider.getByLabel("Минимум").fill("10");
-  await slider.getByLabel("Максимум").fill("24");
-  await slider.getByLabel("Шаг").fill("2");
+  await slider.getByLabel("Input method").selectOption("range");
+  await slider.getByLabel("Minimum").fill("10");
+  await slider.getByLabel("Maximum").fill("24");
+  await slider.getByLabel("Step").fill("2");
   const choice = await add(author, "side", "Сторона", "Enum");
-  await choice.getByLabel("Название варианта").fill("Слева");
-  await choice.getByLabel("Значение").fill("left");
-  await button(choice, "+ Добавить вариант").click();
-  await choice.getByLabel("Название варианта").last().fill("Справа");
-  await choice.getByLabel("Значение").last().fill("right");
-  await choice.getByLabel("По умолчанию").selectOption("right");
+  await choice.getByLabel("Option name").fill("Слева");
+  await choice.getByLabel("Value").fill("left");
+  await button(choice, "+ Add option").click();
+  await choice.getByLabel("Option name").last().fill("Справа");
+  await choice.getByLabel("Value").last().fill("right");
+  await choice.getByLabel("Default").selectOption("right");
   await add(author, "enabled", "Показывать", "Boolean");
   await add(author, "tone", "Оттенок", "Color", "#123456");
   await write(author, "HTML", '<b id="name">{{title}}</b><span id="output"></span>');
@@ -152,13 +152,13 @@ test("a released scheme works on another device with two texts, unrestricted num
     "JavaScript",
     'plugin.getElementById("output").textContent = [{{body}}, {{value}} + 1, {{enabled}}, "{{side}}"].join("|");',
   );
-  const preview = author.frameLocator('iframe[title="Предпросмотр"]');
+  const preview = author.frameLocator('iframe[title="Preview"]');
   await expect(preview.locator("span")).toHaveText("Текст|-34.75|false|right");
-  await button(author, "Сохранить черновик").click();
+  await button(author, "Save draft").click();
   await button(author, "Виджет").click({ button: "right" });
-  await button(author, "Изменить черновик").click();
+  await button(author, "Edit draft").click();
   await expect(preview.locator("b")).toHaveText("Привет");
-  await button(author, "Выпустить v1").click();
+  await button(author, "Release v1").click();
   await expect(author.locator(".plugin-page")).toHaveCount(0);
   await library(other);
   await button(other, "Виджет").click();
@@ -173,9 +173,9 @@ test("a released scheme works on another device with two texts, unrestricted num
   await panel.getByLabel("Сторона").selectOption({ label: "Слева" });
   await panel.getByLabel("Показывать").check();
   await panel.getByRole("slider").press("End");
-  await button(panel, "Применить").click();
+  await button(panel, "Apply").click();
   await expect(other.locator(".uniform")).toHaveCount(0);
-  await button(other, "Отправить").click();
+  await button(other, "Send").click();
   const frame = other.frameLocator(".message iframe");
   await expect(frame.locator("b")).toHaveText("<i>Буквально</i>");
   await expect(frame.locator("i")).toHaveCount(0);

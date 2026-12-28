@@ -1,3 +1,4 @@
+import { t } from "../shared/i18n.js";
 import { messenger } from "../api.js";
 import { decodeMessage, messageStore } from "./messages.js";
 
@@ -14,7 +15,7 @@ export function connect(device, signal, notify) {
   function send(message) {
     if (signal.aborted || socket.readyState !== WebSocket.OPEN) {
       if (message.type === "typing" || message.type === "mark_read") return;
-      throw new Error("Chat disconnected. Please retry.");
+      throw new Error(t("Chat disconnected. Please retry."));
     }
     socket.send(JSON.stringify(message));
   }

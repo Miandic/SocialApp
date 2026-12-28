@@ -1,11 +1,17 @@
-export default function IssueText({ issue, language }) {
+import { t } from "../shared/i18n.js";
+
+function locationText({ line, column }, compact) {
+  if (!line) return "";
+  if (compact) return column ? ` ${line}:${column}` : ` ${line}`;
+  return t(" — line {line}", { line }) + (column ? t(", column {column}", { column }) : "");
+}
+
+export default function IssueText({ issue, language, compact = false }) {
   return (
     <>
       {language && (
         <strong>
-          {language}
-          {issue.line && " — строка " + issue.line}
-          {issue.column && ", столбец " + issue.column}.{" "}
+          {language}{locationText(issue, compact)}{compact ? " · " : ". "}
         </strong>
       )}
       {issue.message}

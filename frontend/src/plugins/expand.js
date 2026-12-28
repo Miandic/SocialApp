@@ -1,3 +1,4 @@
+import { t } from "../shared/i18n.js";
 import { htmlLanguage } from "@codemirror/lang-html";
 import { parser as cssParser } from "@lezer/css";
 import { tokenizer } from "acorn";
@@ -16,17 +17,17 @@ function jsRenderer(source) {
   return (value, type, at, length) => {
     while (token.end <= at && token.type.label !== "eof") token = tokens.getToken();
     if (token.start > at || token.end < at + length || token.type.label === "regexp")
-      throw new Error("Параметр JavaScript должен быть значением или частью строки.");
+      throw new Error(t("A JavaScript parameter must be a value or part of a string."));
     if (token.type.label === "string" || token.type.label === "template") {
       // Unicode escapes work inside single, double and backtick quotes, including literal dollar signs.
-      if (source[at - 1] === "\\") throw new Error("Уберите обратную косую черту перед параметром.");
+      if (source[at - 1] === "\\") throw new Error(t("Remove the backslash before the parameter."));
       return String(value).replace(
         /[\x00-\x1f\\'"\x60$<\u2028\u2029]/g,
         (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
       );
     }
     if (token.start !== at || token.end !== at + length)
-      throw new Error("Используйте параметр JavaScript как отдельное значение.");
+      throw new Error(t("Use the JavaScript parameter as a standalone value."));
     if (typeof value === "number" && value < 0) return "(" + value + ")";
     return JSON.stringify(value).replaceAll("<", "\\u003c");
   };
@@ -42,7 +43,7 @@ function cssValue(value, type, quoted) {
 function cssRenderer(source) {
   const tree = cssParser.parse(mask(source));
   return (value, type, at) => {
-    if (source[at - 1] === "\\") throw new Error("Уберите обратную косую черту перед параметром.");
+    if (source[at - 1] === "\\") throw new Error(t("Remove the backslash before the parameter."));
     return cssValue(value, type, tree.resolveInner(at, 1).name === "StringLiteral");
   };
 }
@@ -61,7 +62,7 @@ function htmlRenderer(source, markText) {
       for (let parent = inner; parent; parent = parent.parent) {
         if (parent.name === "StyleSheet") return cssValue(value, type, inner.name === "StringLiteral");
       }
-      throw new Error("Вставьте параметр в текст или значение атрибута HTML.");
+      throw new Error(t("Insert the parameter in text or an HTML attribute value."));
     }
     const key = node.parent.getChild("AttributeName");
     const name = source.slice(key.from, key.to).toLowerCase();
@@ -69,7 +70,7 @@ function htmlRenderer(source, markText) {
       /^(on|srcdoc$)/.test(name) ||
       (/^(href|xlink:href|src|action|formaction|data)$/.test(name) && ["String", "Enum"].includes(type))
     )
-      throw new Error("Параметр нельзя подставить в атрибут " + name + ".");
+      throw new Error(t("A parameter cannot be inserted into the {name} attribute.", { name }));
     const text = name === "style" ? cssValue(value, type, false) : String(value);
     const escaped = escapeAttribute(text)
       .replaceAll("'", "&#39;")

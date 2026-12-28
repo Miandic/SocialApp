@@ -1,27 +1,80 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { t } from "../shared/i18n.js";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { categories, searchIndex } from "../../shared/emoji.js";
-import { Emoji } from "../../shared/Emoji.jsx";
-import { insertEmoji } from "./editor.js";
+import { categories, searchIndex } from "../shared/emoji.js";
+import { Emoji } from "../shared/Emoji.jsx";
+import { useOutsideClick } from "../shared/hooks.js";
 
-function Grid({ symbols, choose }) {
+function Grid({ symbols, choose, first = false }) {
   return (
     <div className="emoji-section-grid">
       {symbols.map((symbol, i) => (
         <button key={i} className="emoji-cell" data-emoji={symbol} onClick={() => choose(symbol)}>
-          <Emoji symbol={symbol} loading="lazy" />
+          <Emoji symbol={symbol} loading={first && i < 64 ? "eager" : "lazy"} />
         </button>
       ))}
     </div>
   );
 }
 
-function Picker({ dock, choose, close, position, onEnter, onLeave }) {
+function Picker({ anchor, dock, choose, close, onEnter, onLeave }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const body = useRef(null);
+  const popup = useRef(null);
   const results = query && searchIndex.filter(({ e, n }) => n.includes(query.toLowerCase()) || e === query);
   const name = dock ? "emoji-dock" : "emoji-hover-popup";
+
+  useOutsideClick(popup, (event) => {
+    if (anchor.current?.contains(event.target) && event.type === "pointerdown") return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      anchor.current?.focus({ preventScroll: true });
+    }
+    close();
+  });
+
+  useLayoutEffect(() => {
+    const element = popup.current;
+    const button = anchor.current;
+    const viewport = window.visualViewport;
+    function place(event) {
+      if (event?.target instanceof Node && element.contains(event.target)) return;
+      const rect = button.getBoundingClientRect();
+      const x = viewport?.offsetLeft ?? 0;
+      const y = viewport?.offsetTop ?? 0;
+      const right = x + (viewport?.width ?? innerWidth);
+      const bottom = y + (viewport?.height ?? innerHeight);
+      const margin = 8;
+      const gap = 6;
+      const width = Math.min(320, right - x - 2 * margin);
+      const above = rect.top - gap - y - margin;
+      const below = bottom - margin - rect.bottom - gap;
+      const openUp = above >= 350 || above >= below;
+      const height = Math.max(0, Math.min(350, openUp ? above : below));
+      Object.assign(element.style, {
+        width: width + "px",
+        height: height + "px",
+        left: Math.max(x + margin, Math.min(rect.right, right - margin) - width) + "px",
+        top: (openUp ? rect.top - gap - height : rect.bottom + gap) + "px",
+      });
+    }
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    viewport?.addEventListener("resize", place);
+    viewport?.addEventListener("scroll", place);
+    const observer = new ResizeObserver(() => place());
+    observer.observe(button);
+    if (button.parentElement) observer.observe(button.parentElement);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+      viewport?.removeEventListener("resize", place);
+      viewport?.removeEventListener("scroll", place);
+    };
+  }, [anchor]);
 
   function scrollTo(index) {
     setQuery("");
@@ -34,9 +87,11 @@ function Picker({ dock, choose, close, position, onEnter, onLeave }) {
 
   return createPortal(
     <div
+      ref={popup}
       id={name}
       className={name}
-      style={position}
+      role="dialog"
+      aria-label={t("Emoji")}
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
       onMouseDown={(event) => {
@@ -50,7 +105,7 @@ function Picker({ dock, choose, close, position, onEnter, onLeave }) {
               key={category.name}
               className={"emoji-tab" + (active === i ? " active" : "")}
               data-cat={i}
-              title={category.name}
+              title={t(category.name)}
               onClick={() => scrollTo(i)}
             >
               <Emoji symbol={category.icon} />
@@ -58,7 +113,7 @@ function Picker({ dock, choose, close, position, onEnter, onLeave }) {
           ))}
         </div>
         {dock && (
-          <button className="emoji-dock-close" id="emoji-dock-close" title="Close" onClick={close}>
+          <button className="emoji-dock-close" id="emoji-dock-close" title={t("Close")} onClick={close}>
             ✕
           </button>
         )}
@@ -70,7 +125,7 @@ function Picker({ dock, choose, close, position, onEnter, onLeave }) {
             className="emoji-search"
             autoComplete="off"
             spellCheck={false}
-            placeholder="Search emoji…"
+            placeholder={t("Search emoji…")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -94,15 +149,15 @@ function Picker({ dock, choose, close, position, onEnter, onLeave }) {
       >
         {results ? (
           results.length ? (
-            <Grid symbols={results.map(({ e }) => e)} choose={choose} />
+            <Grid symbols={results.map(({ e }) => e)} choose={choose} first />
           ) : (
-            <div className="emoji-no-results">No results</div>
+            <div className="emoji-no-results">{t("No results")}</div>
           )
         ) : (
           categories.map((category, i) => (
             <div key={category.name} className="emoji-section" data-section={i}>
-              <div className="emoji-section-label">{category.name}</div>
-              <Grid symbols={category.emojis} choose={choose} />
+              <div className="emoji-section-label">{t(category.name)}</div>
+              <Grid symbols={category.emojis} choose={choose} first={i === 0} />
             </div>
           ))
         )}
@@ -112,7 +167,7 @@ function Picker({ dock, choose, close, position, onEnter, onLeave }) {
   );
 }
 
-export default function EmojiPicker({ editor, caret, disabled }) {
+export default function EmojiPicker({ ref, disabled, onChoose }) {
   const [mode, setMode] = useState(null);
   const timer = useRef(null);
   const button = useRef(null);
@@ -123,23 +178,13 @@ export default function EmojiPicker({ editor, caret, disabled }) {
     timer.current = setTimeout(() => setMode((current) => (current === "hover" ? null : current)), 200);
   }
   useEffect(() => () => clearTimeout(timer.current), []);
-  const [position, setPosition] = useState(null);
-  useLayoutEffect(() => {
-    if (!mode) return;
-    function place() {
-      const rect = button.current.getBoundingClientRect();
-      const chat = button.current.closest(".chat-main").getBoundingClientRect();
-      const fits = dock && chat.right + 296 <= innerWidth;
-      setPosition({
-        left: fits ? chat.right + 8 : Math.max(8, rect.right - 288),
-        top: dock ? chat.top : Math.max(8, rect.top - 348),
-        height: dock ? (fits ? chat.height : rect.top - chat.top - 8) : undefined,
-      });
-    }
-    place();
-    window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
-  }, [mode, dock]);
+  useImperativeHandle(ref, () => ({
+    dismiss() {
+      if (!mode) return false;
+      setMode(null);
+      return true;
+    },
+  }), [mode]);
   return (
     <>
       <button
@@ -147,11 +192,13 @@ export default function EmojiPicker({ editor, caret, disabled }) {
         type="button"
         id="emoji-btn"
         ref={button}
-        title="Emoji"
+        title={t("Emoji")}
+        aria-haspopup="dialog"
+        aria-expanded={!!mode}
         disabled={disabled}
-        onMouseEnter={() => {
+        onPointerEnter={(event) => {
           stay();
-          if (!dock && !disabled) setMode("hover");
+          if (event.pointerType === "mouse" && !dock && !disabled) setMode("hover");
         }}
         onMouseLeave={hideLater}
         onMouseDown={(e) => e.preventDefault()}
@@ -166,14 +213,11 @@ export default function EmojiPicker({ editor, caret, disabled }) {
         <Picker
           key={mode}
           dock={dock}
-          position={position}
+          anchor={button}
           close={() => setMode(null)}
           onEnter={stay}
           onLeave={hideLater}
-          choose={(symbol) => {
-            insertEmoji(editor.current, symbol, caret.current);
-            caret.current = null;
-          }}
+          choose={onChoose}
         />
       )}
     </>

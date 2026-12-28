@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n.js";
 import { useEffect, useRef } from "react";
 
 function initials(name) {
@@ -13,7 +14,7 @@ export function PluginFace({ item, children }) {
     <>
       <span aria-hidden="true">{item.icon || initials(item.name)}</span>
       <strong>{item.name}</strong>
-      <small>{children ?? (item.kind || (item.has_draft ? "Черновик" : "Выбрать версию"))}</small>
+      <small>{children ?? ((item.kind && t(item.kind)) || (item.has_draft ? t("Draft") : t("Select version")))}</small>
     </>
   );
 }
@@ -53,7 +54,7 @@ export default function PluginCard({ item, open, showMenu }) {
       type="button"
       className="plugin-card"
       aria-label={item.name}
-      aria-description={[item.kind, item.version && "v" + item.version, item.has_draft && "Черновик"]
+      aria-description={[item.kind && t(item.kind), item.version && "v" + item.version, item.has_draft && t("Draft")]
         .filter(Boolean)
         .join(", ")}
       aria-haspopup="dialog"

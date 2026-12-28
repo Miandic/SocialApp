@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { locale, t } from "../../shared/i18n.js";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { plugins } from "../../api.js";
 import { useTask } from "../../shared/hooks.js";
-import { serializeDocument } from "../document.js";
+import { createDocument } from "../document.js";
 import { readFields, schemaError } from "../uniforms.js";
 import UniformEditor from "./UniformEditor.jsx";
 import SourceEditor, { SourceTabs } from "./SourceEditor.jsx";
@@ -9,12 +10,12 @@ import TemplateSettings, { prepareTemplate, sample } from "./TemplateSettings.js
 import { versionSource } from "./library.js";
 
 function checkRelease(source) {
-  serializeDocument(source);
+  createDocument(source);
   const { error } = prepareTemplate(sample(source, source.kind, source.uniforms));
   if (error) throw new Error(error.message);
 }
 
-export default function PluginDraft({ plugin, source, cancel, recovery, onEditorError }) {
+export default function PluginDraft({ plugin, source, cancel, stickerGuard, recovery, onEditorError }) {
   const editor = useRef(null);
   const [draft] = useState(() => ({ source, library: true, range: { from: 0, to: 0 } }));
   const [name, setName] = useState(plugin?.name ?? "");
@@ -35,9 +36,31 @@ export default function PluginDraft({ plugin, source, cancel, recovery, onEditor
     return readFields(source);
   });
   const fields = useMemo(() => custom ?? readFields(code), [custom, code]);
-  const preview = useMemo(() => sample(code, kind, fields), [code, kind, fields]);
+  const preview = useMemo(() => sample(code, kind, fields), [code, kind, fields, locale]);
   const { run, busy, error } = useTask();
   const next = (plugin?.versions[0]?.version ?? 0) + 1;
+  const metadata = JSON.stringify([name, description, cover, resources, kind, stable, custom]);
+  const initialMetadata = useRef(metadata);
+
+  useLayoutEffect(() => {
+    function dirty() {
+      if (metadata !== initialMetadata.current) return true;
+      // The preview is debounced. Read the editor itself even on an immediate exit.
+      const current = editor.current.snapshot().source;
+      return ["html", "css", "js"].some((key) => current[key] !== source[key]);
+    }
+    function warn(event) {
+      if (!dirty()) return;
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    stickerGuard.current = dirty;
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      stickerGuard.current = null;
+      window.removeEventListener("beforeunload", warn);
+    };
+  }, [metadata, source, stickerGuard]);
 
   useEffect(() => {
     const input = editor.current;
@@ -95,23 +118,23 @@ export default function PluginDraft({ plugin, source, cancel, recovery, onEditor
         release,
         stable,
       });
-      cancel();
+      cancel(true);
     });
   }
 
   return (
-    <section className="plugin-page" aria-label="Редактор плагина">
+    <section className="plugin-page" aria-label={t("Plugin editor")}>
       <div className="plugin-page-header">
         <button
           type="button"
           className="plugin-icon"
-          aria-label="Вернуться к библиотеке"
+          aria-label={t("Back to library")}
           disabled={busy}
           onClick={cancel}
         >
           ←
         </button>
-        <h1>{!plugin ? "Создать стикер" : plugin.has_draft ? "Изменить черновик" : "Новая версия"}</h1>
+        <h1>{!plugin ? t("Create sticker") : plugin.has_draft ? t("Edit draft") : t("New version")}</h1>
         <div className="plugin-page-actions">
           <button
             type="button"
@@ -119,7 +142,7 @@ export default function PluginDraft({ plugin, source, cancel, recovery, onEditor
             disabled={busy || !name.trim() || !!schemaError(fields)}
             onClick={() => save(false)}
           >
-            Сохранить черновик
+            {t("Save draft")}
           </button>
           <button
             type="button"
@@ -127,38 +150,38 @@ export default function PluginDraft({ plugin, source, cancel, recovery, onEditor
             disabled={busy || !name.trim() || !!preview.issue}
             onClick={() => save(true)}
           >
-            Выпустить v{next}
+            {t("Release v{version}", { version: next })}
           </button>
         </div>
       </div>
       {error && (
         <div role="alert" className="plugin-error">
-          {error}
+          {t(error)}
         </div>
       )}
       <fieldset className="plugin-identity" disabled={busy}>
         <label>
-          Название
+          {t("Title")}
           <input maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
         </label>
         <label>
-          Вставка
+          {t("Insertion")}
           <select value={kind} onChange={(event) => setKind(event.target.value)}>
-            <option>Inline</option>
-            <option>Block</option>
-            <option>Modifier</option>
+            <option value="Inline">{t("Inline")}</option>
+            <option value="Block">{t("Block")}</option>
+            <option value="Modifier">{t("Modifier")}</option>
           </select>
         </label>
         <label className="draft-stable">
           <input type="checkbox" checked={stable} onChange={(event) => setStable(event.target.checked)} />
-          Stable
+          {t("Stable")}
         </label>
       </fieldset>
       <div className="plugin-workspace">
         <div className="plugin-code" inert={busy}>
-          <SourceTabs label="Код плагина" tab={editingFields ? "uniforms" : tab} onChange={showCode}>
+          <SourceTabs label={t("Plugin code")} tab={editingFields ? "uniforms" : tab} onChange={showCode}>
             <button type="button" role="tab" aria-selected={editingFields} onClick={showFields}>
-              Uniforms
+              {t("Uniforms")}
             </button>
           </SourceTabs>
           {editingFields && (
@@ -188,7 +211,7 @@ export default function PluginDraft({ plugin, source, cancel, recovery, onEditor
           </section>
           <fieldset className="plugin-metadata" disabled={busy}>
             <label>
-              Описание
+              {t("Description")}
               <textarea
                 maxLength={2000}
                 value={description}
@@ -196,11 +219,11 @@ export default function PluginDraft({ plugin, source, cancel, recovery, onEditor
               />
             </label>
             <label>
-              Ссылка на обложку
+              {t("Cover URL")}
               <input maxLength={2048} value={cover} onChange={(event) => setCover(event.target.value)} />
             </label>
             <label>
-              Ссылки на ресурсы
+              {t("Resource URLs")}
               <textarea value={resources} onChange={(event) => setResources(event.target.value)} />
             </label>
           </fieldset>

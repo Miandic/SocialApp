@@ -1,22 +1,31 @@
-import { useState } from "react";
+import { t } from "../../shared/i18n.js";
+import { useLayoutEffect, useState } from "react";
 import PersonalTemplates from "./PersonalTemplates.jsx";
 import TemplateSettings from "./TemplateSettings.jsx";
 
-export default function Library({ choose, apply, close }) {
-  const [selection, setSelection] = useState(null);
-  const select = (template, snapshot = choose()) => setSelection({ template, snapshot });
+function Insertion({ editor, template, apply, back }) {
+  const [snapshot, setSnapshot] = useState(() => editor.current.snapshot());
+  useLayoutEffect(() => {
+    const input = editor.current;
+    return input.watchSelection(() => setSnapshot(input.snapshot()));
+  }, [editor]);
+
   return (
-    <aside className="plugin-library" aria-label="Плагины">
-      <div className="plugin-heading">
-        <h3>{selection?.template.name || "Плагины"}</h3>
-        <button type="button" className="plugin-icon" aria-label="Закрыть плагины" onClick={close}>
-          ×
-        </button>
-      </div>
-      {selection ? (
-        <TemplateSettings {...selection} apply={apply} back={() => setSelection(null)} />
+    <TemplateSettings template={template} snapshot={snapshot} apply={apply} back={back}
+      currentSnapshot={() => editor.current.snapshot()} />
+  );
+}
+
+export default function Library({ editor, template, select, browse, apply, children, disabled }) {
+  return (
+    <aside key={template ? "settings" : "list"} className="plugin-library" aria-label={t("Plugins")} inert={disabled}>
+      <div className="plugin-heading"><h3>{template?.name || t("Plugins")}</h3></div>
+      {template ? (
+        <Insertion editor={editor} template={template} apply={apply} back={() => select(null)} />
       ) : (
-        <PersonalTemplates choose={choose} select={select} />
+        <PersonalTemplates choose={() => editor.current.snapshot()} select={select} browse={browse}>
+          {children}
+        </PersonalTemplates>
       )}
     </aside>
   );

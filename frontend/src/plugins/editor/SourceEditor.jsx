@@ -1,20 +1,22 @@
 import { useImperativeHandle, useLayoutEffect, useRef } from "react";
 import { EditorState } from "@codemirror/state";
-import { closeBracketsKeymap, closeCompletion } from "@codemirror/autocomplete";
+import { closeBracketsKeymap } from "@codemirror/autocomplete";
 import { EditorView, keymap, lineNumbers, placeholder, drawSelection } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, undoDepth } from "@codemirror/commands";
 import { html } from "@codemirror/lang-html";
 import { css } from "@codemirror/lang-css";
 import { javascript } from "@codemirror/lang-javascript";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { completionExtensions } from "./completions.js";
+import { dismissHints, javascriptHints } from "./javascriptHints.js";
+import "./javascriptHints.css";
 import { markIssue, syntaxIssue } from "./diagnostics.js";
 import { tokenPattern } from "../uniforms.js";
 
 const languages = { html, css, js: javascript };
 export const tabs = { html: "HTML", css: "CSS", js: "JavaScript" };
 
-export function SourceTabs({ label, tab, onChange, children }) {
+export function SourceTabs({ label, tab, onChange, children, disabled }) {
   return (
     <div className="source-tabs" role="tablist" aria-label={label}>
       {Object.entries(tabs).map(([key, title]) => (
@@ -22,6 +24,7 @@ export function SourceTabs({ label, tab, onChange, children }) {
           type="button"
           role="tab"
           key={key}
+          disabled={disabled}
           aria-selected={key === tab}
           onMouseDown={(event) => {
             if (tab !== "uniforms") event.preventDefault();
@@ -67,10 +70,11 @@ function createBuffer(name, { doc, selection }, extensions) {
 }
 
 // Each tab keeps its own selection and edit history. Only one view owns the DOM.
-export default function SourceEditor({ ref, draft, tab, recovery, onEditorError, fields }) {
+export default function SourceEditor({ ref, draft, tab, recovery, onEditorError, fields, onRestoreChange }) {
   const host = useRef(null);
   const instance = useRef(null);
   const onChange = useRef(null);
+  const onSelection = useRef(null);
   const parameters = useRef(fields);
 
   useLayoutEffect(() => {
@@ -87,35 +91,73 @@ export default function SourceEditor({ ref, draft, tab, recovery, onEditorError,
       js: { doc: source.js },
     });
     const buffers = {};
+    const checkpoints = [];
+    const getFields = () => parameters.current;
+    const js = javascriptHints(getFields);
     function remember(name, state) {
       buffers[name] = state;
       saved[name] = { doc: state.doc, selection: state.selection };
     }
-    for (const name of Object.keys(tabs)) {
-      buffers[name] = createBuffer(name, saved[name], [
+    function changed() {
+      onSelection.current?.();
+      onChange.current?.();
+      onRestoreChange?.(checkpoints.length > 0 && Object.values(buffers).every((state) => !state.doc.length));
+    }
+
+    // A clear is one operation across three independent CodeMirror histories.
+    // Keep the old states intact, and undo subsequent typing before restoring them.
+    function undoClear() {
+      if (!checkpoints.length || Object.values(buffers).some((state) => state.doc.length)) return false;
+      const previous = checkpoints.pop();
+      for (const name of Object.keys(tabs)) remember(name, previous[name]);
+      view.setState(buffers[instance.current.current]);
+      changed();
+      view.focus();
+      return true;
+    }
+
+    function clear() {
+      const { current } = instance.current;
+      dismissHints(view);
+      checkpoints.push({ ...buffers, [current]: view.state });
+      for (const name of Object.keys(tabs)) remember(name, makeBuffer(name, { doc: "" }));
+      view.setState(buffers[current]);
+      changed();
+      view.focus();
+    }
+
+    function makeBuffer(name, initial) {
+      return createBuffer(name, initial, [
+        keymap.of([{ key: "Mod-z", run: ({ state }) => checkpoints.length > 0 && !undoDepth(state) && undoClear() }]),
         completionExtensions(
           name,
           () => buffers.html,
-          [],
-          () => parameters.current,
+          name === "js" ? [js.complete] : [],
+          getFields,
         ),
+        ...(name === "js" ? js.extensions : []),
         EditorView.exceptionSink.of(onEditorError),
         EditorView.updateListener.of(({ state, docChanged, selectionSet }) => {
           if (docChanged || selectionSet) remember(name, state);
-          if (docChanged) onChange.current?.();
+          if (docChanged) changed();
+          else if (selectionSet && name === "html") onSelection.current?.();
         }),
       ]);
     }
+    for (const name of Object.keys(tabs)) buffers[name] = makeBuffer(name, saved[name]);
     const view = new EditorView({ parent: host.current, state: buffers[saved.tab] });
-    instance.current = { buffers, view, current: saved.tab, remember };
+    instance.current = { buffers, view, current: saved.tab, remember, clear, undoClear, changed };
     if (!draft.library) view.focus();
-    return () => view.destroy();
-  }, [draft, recovery, onEditorError]);
+    return () => {
+      view.destroy();
+      js.destroy();
+    };
+  }, [draft, recovery, onEditorError, onRestoreChange]);
 
   useLayoutEffect(() => {
     const editor = instance.current;
     if (editor.current === tab) return;
-    closeCompletion(editor.view);
+    dismissHints(editor.view);
     editor.buffers[editor.current] = editor.view.state;
     editor.current = tab;
     recovery.current.tab = tab;
@@ -132,13 +174,35 @@ export default function SourceEditor({ ref, draft, tab, recovery, onEditorError,
         remember(name, state.update({ ...transaction, annotations: isolateHistory.of("full") }).state);
     }
     view.setState(buffers[current]);
-    onChange.current?.();
+    instance.current.changed();
   }
 
   useImperativeHandle(
     ref,
     () => ({
       focus: () => instance.current.view.focus(),
+      clear: () => instance.current.clear(),
+      undoClear: () => instance.current.undoClear(),
+      insertText(text) {
+        const { view } = instance.current;
+        view.dispatch(view.state.replaceSelection(text), {
+          annotations: isolateHistory.of("full"),
+          scrollIntoView: true,
+        });
+        view.focus();
+      },
+      watchSelection(listener) {
+        onSelection.current = listener;
+        return () => {
+          onSelection.current = null;
+        };
+      },
+      dismissHints: () => dismissHints(instance.current.view),
+      revealCursor() {
+        const { view } = instance.current;
+        view.requestMeasure();
+        view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head) });
+      },
       syntaxIssue: () => syntaxIssue(instance.current.buffers),
       markIssue: (issue) => markIssue(instance.current, issue),
       subscribe(listener) {

@@ -3,8 +3,8 @@ import { expect, login, pluginApi, test } from "./fixtures.js";
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 
 async function openSearch(page) {
-  await button(page, "Поиск").click();
-  const input = page.getByRole("searchbox", { name: "Пользователи и плагины" });
+  await button(page, "Search").click();
+  const input = page.getByRole("searchbox", { name: "Users and plugins" });
   await expect(input).toBeFocused();
   return input;
 }
@@ -72,19 +72,19 @@ test("global search opens people by display name, handles paging and preserves d
   await draft.fill("Unsent text");
   const input = await openSearch(page);
   await input.fill("@diffract");
-  const dialog = page.getByRole("dialog", { name: "Поиск" });
-  const cards = dialog.getByRole("region", { name: "Плагины" }).getByRole("link");
+  const dialog = page.getByRole("dialog", { name: "Search" });
+  const cards = dialog.getByRole("region", { name: "Plugins" }).getByRole("link");
   await expect(cards).toHaveCount(8);
-  await button(dialog, "Показать ещё").click();
+  await button(dialog, "Show more").click();
   await expect(cards).toHaveCount(16);
-  await button(dialog, "Показать ещё").click();
+  await button(dialog, "Show more").click();
   await expect(cards).toHaveCount(17);
-  await expect(button(dialog, "Показать ещё")).toHaveCount(0);
+  await expect(button(dialog, "Show more")).toHaveCount(0);
   expect(new Set(await cards.evaluateAll(links => links.map(link => link.href))).size).toBe(17);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await expect(draft).toHaveValue("Unsent text");
+  await expect(draft).toHaveText("Unsent text");
 
   await openSearch(page);
   await input.fill(displayName.toLowerCase());
@@ -100,7 +100,7 @@ test("global search opens people by display name, handles paging and preserves d
   await expect(cards.first()).toContainText("Радуга");
   await input.press("Enter");
   await expect(page.locator(".plugin-overview h1")).toHaveText("Радуга");
-  await button(page, "Назад").click();
+  await button(page, "Back").click();
   await expect(page).toHaveURL(new RegExp("/#/users/" + account.username + "$"));
   await expect(page.getByRole("heading", { name: displayName })).toBeVisible();
 });
@@ -119,10 +119,10 @@ test("a profile link works after login, reload, copy, posting and browser naviga
   await page.evaluate(() => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText: text => { window.copied = text; } } });
   });
-  await button(page, "Скопировать ссылку на профиль").click();
+  await button(page, "Copy profile link").click();
   expect(await page.evaluate(() => window.copied)).toBe(url);
   await button(page, "Feed").click();
-  await page.getByPlaceholder("What's on your mind?").fill("Автор " + url + "!");
+  await page.getByRole("textbox", { name: "Write a post" }).fill("Автор " + url + "!");
   await button(page, "Post").click();
   const link = page.getByRole("link", { name: "@" + author.username });
   await expect(link).toHaveAttribute("href", url);
@@ -155,9 +155,9 @@ test("a superseded query cannot overwrite results, failed searches retry and emp
   }
   await page.route(/\/api\/search\?q=missing/, route => route.fulfill({ status: 503 }), { times: 1 });
   await input.fill("missing_username_483557");
-  await button(page, "Повторить").click();
-  await expect(page.getByText("Ничего не найдено")).toBeVisible();
+  await button(page, "Retry").click();
+  await expect(page.getByText("No results found")).toBeVisible();
   await input.clear();
-  await expect(page.getByText("Ничего не найдено")).toHaveCount(0);
+  await expect(page.getByText("No results found")).toHaveCount(0);
   await expect(first).toHaveCount(0);
 });

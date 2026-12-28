@@ -1,3 +1,4 @@
+import { t, locale } from "../../shared/i18n.js";
 import { useCallback, useMemo, useState } from "react";
 import { plugins } from "../../api.js";
 import { useResource, useSession, useTask } from "../../shared/hooks.js";
@@ -12,7 +13,7 @@ function VersionSource({ id, version, pinned, reload }) {
   const { data: source, error, reload: retry } = useResource(load, version.id);
   const [tab, setTab] = useState("html");
   const [preview, setPreview] = useState(false);
-  const example = useMemo(() => source && sample(source), [source]);
+  const example = useMemo(() => source && sample(source), [source, locale]);
   const save = useTask();
   const selected = pinned?.id === version.id;
 
@@ -25,39 +26,39 @@ function VersionSource({ id, version, pinned, reload }) {
 
   if (error) return (
     <p className="plugin-error" role="alert">
-      {error.message} <button className="library-link" onClick={retry}>Повторить</button>
+      {t(error.message)} <button className="library-link" onClick={retry}>{t("Retry")}</button>
     </p>
   );
-  if (!source) return <p role="status">Загрузка…</p>;
+  if (!source) return <p role="status">{t("Loading…")}</p>;
   return (
     <section className="version-source">
       <div className="release-heading">
-        <h2>v{version.version}{version.stable && " (stable)"}</h2>
-        <span>{source.kind}</span>
-        <time dateTime={version.created_at}>{new Date(version.created_at).toLocaleDateString()}</time>
+        <h2>v{version.version}{version.stable && " (" + t("stable") + ")"}</h2>
+        <span>{t(source.kind)}</span>
+        <time dateTime={version.created_at}>{new Date(version.created_at).toLocaleDateString(locale)}</time>
       </div>
       <div className="release-code">
-        <SourceTabs label="Исходники" tab={tab} onChange={setTab} />
+        <SourceTabs label={t("Source code")} tab={tab} onChange={setTab} />
         <pre role="tabpanel">{source[tab]}</pre>
         {source.resources.length > 0 && (
           <details>
-            <summary>Ресурсы</summary>
+            <summary>{t("Resources")}</summary>
             <pre>{source.resources.join("\n")}</pre>
           </details>
         )}
       </div>
       <div className="release-actions">
         <button className="btn btn-outline" aria-expanded={preview} onClick={() => setPreview(!preview)}>
-          {preview ? "Скрыть предпросмотр" : "Предпросмотр"}
+          {preview ? t("Hide preview") : t("Preview")}
         </button>
         <button className="btn" disabled={selected || save.busy} onClick={pin}>
-          {selected ? "В библиотеке" : pinned ? "Выбрать v" + version.version : "Добавить к себе"}
+          {selected ? t("In library") : pinned ? t("Select v{version}", { version: version.version }) : t("Add to library")}
         </button>
       </div>
       {!selected && (
-        <p className="release-warning">Пользуйтесь с осторожностью. Плагин может содержать JavaScript.</p>
+        <p className="release-warning">{t("Use with caution. The plugin may contain JavaScript.")}</p>
       )}
-      {save.error && <p role="alert" className="plugin-error">{save.error}</p>}
+      {save.error && <p role="alert" className="plugin-error">{t(save.error)}</p>}
       {preview && <div className="plugin-sample"><TemplateSettings {...example} /></div>}
     </section>
   );
@@ -73,7 +74,7 @@ function Release({ plugin, reload }) {
   function copyLink() {
     run(async () => {
       await navigator.clipboard.writeText(pluginUrl(plugin.id));
-      toast("Ссылка на плагин скопирована");
+      toast(t("Plugin link copied"));
     });
   }
 
@@ -95,12 +96,12 @@ function Release({ plugin, reload }) {
         </button>
         <div className="release-actions">
           <button type="button" className="btn btn-outline" onClick={copyLink} disabled={busy}>
-            Скопировать ссылку
+            {t("Copy link")}
           </button>
           <button
             type="button"
             className="btn btn-outline plugin-like"
-            aria-label={plugin.is_liked ? "Убрать лайк" : "Поставить лайк"}
+            aria-label={plugin.is_liked ? t("Unlike plugin") : t("Like plugin")}
             aria-pressed={plugin.is_liked}
             onClick={like}
             disabled={busy}
@@ -109,12 +110,12 @@ function Release({ plugin, reload }) {
           </button>
         </div>
       </div>
-      {error && <p role="alert" className="plugin-error">{error}</p>}
+      {error && <p role="alert" className="plugin-error">{t(error)}</p>}
       {plugin.description && <p className="release-description">{plugin.description}</p>}
       <div className="release-layout">
         <aside>
-          <h2>Версии</h2>
-          {pinned && <p className="muted">В библиотеке v{pinned.version}</p>}
+          <h2>{t("Versions")}</h2>
+          {pinned && <p className="muted">{t("In library v{version}", { version: pinned.version })}</p>}
           <VersionMenu plugin={plugin} selected={version.id} select={(item) => setVersionId(item.id)} />
         </aside>
         <VersionSource key={version.id} id={plugin.id} {...{ version, pinned, reload }} />
@@ -126,18 +127,18 @@ function Release({ plugin, reload }) {
 export default function PluginOverview({ id, cancel }) {
   const { data, error, reload } = useLibraryResource(plugins.overview, id);
   return (
-    <section className="plugin-page plugin-overview" aria-label="Страница плагина">
+    <section className="plugin-page plugin-overview" aria-label={t("Plugin page")}>
       <div className="plugin-page-header">
-        <button className="plugin-icon" aria-label="Назад" onClick={cancel}>←</button>
-        <h1>{data?.name ?? "Плагин"}</h1>
+        <button className="plugin-icon" aria-label={t("Back")} onClick={cancel}>←</button>
+        <h1>{data?.name ?? t("Plugin")}</h1>
       </div>
       {error ? (
         <p role="alert" className="plugin-error">
-          {error.message} <button className="library-link" onClick={reload}>Повторить</button>
+          {t(error.message)} <button className="library-link" onClick={reload}>{t("Retry")}</button>
         </p>
       ) : data ? (
         <Release plugin={data} reload={reload} />
-      ) : <p role="status">Загрузка…</p>}
+      ) : <p role="status">{t("Loading…")}</p>}
     </section>
   );
 }

@@ -17,14 +17,14 @@ const sample = "Я 👩‍💻 е\u0301";
 
 async function saved(page) {
   await showChats(page);
-  await openChat(page, "Избранное");
+  await openChat(page, "Saved Messages");
 }
 
 async function apply(page, name) {
-  await button(page, "Плагины").click();
-  await button(page, "Добавленные").click();
+  await button(page, "Plugins").click();
+  await button(page, "Added").click();
   await button(page.locator(".plugin-grid"), name).click();
-  await button(page, "Применить").click();
+  await button(page, "Apply").click();
   await expect(page.locator(".plugin-library")).toBeHidden();
 }
 
@@ -104,10 +104,10 @@ test("selected markup and combined effects survive editing, preview, sending and
     await code(page).press("ControlOrMeta+a");
     await apply(page, name);
   }
-  await button(page, "Предпросмотр").click();
-  const preview = page.frameLocator('iframe[title="Предпросмотр"]').locator("strong");
+  await button(page, "Preview").click();
+  const preview = page.frameLocator('iframe[title="Preview"]').locator("strong");
   await expect(preview).toHaveText(sample);
-  await button(page, "Отправить").click();
+  await button(page, "Send").click();
   const strong = messages(page).frameLocator("iframe").locator("strong");
   await expect(strong).toHaveText(sample);
   await reloadSignedIn(page);
@@ -132,8 +132,8 @@ test("quick effects preserve line breaks and emoji clusters on a narrow screen",
   for (const name of animated) {
     const item = library.find((plugin) => plugin.name === name + " (текст)");
     await page.locator('header [data-page="profile"]').click();
-    await page.getByText("Настройки", { exact: true }).click();
-    const select = page.getByRole("combobox", { name: "Плагин по умолчанию" });
+    await page.getByText("Settings", { exact: true }).click();
+    const select = page.getByRole("combobox", { name: "Default plugin" });
     await select.selectOption(item.version_id);
     await expect(select).toHaveValue(item.version_id);
     await saved(page);
@@ -161,7 +161,7 @@ test("the typography modifiers compose through the same library workflow", async
     await code(page).press("ControlOrMeta+a");
     await apply(page, name);
   }
-  await button(page, "Отправить").click();
+  await button(page, "Send").click();
   const body = messages(page).frameLocator("iframe").locator("body");
   const styled = body.locator("s u strong");
   await expect(styled).toHaveText("Текст");
@@ -183,7 +183,7 @@ test("a modifier wraps a multiline selection inside an animated quick draft", as
   await page.keyboard.insertText("c & d");
   await composer(page).press("ControlOrMeta+a");
   await apply(page, "Подчёркнутый");
-  await button(page, "Отправить").click();
+  await button(page, "Send").click();
   const selection = messages(page).frameLocator("iframe").locator("u");
   await expect(selection).toHaveText("a < b\nc & d", { useInnerText: true });
   await expect(selection.locator("br")).toHaveCount(1);

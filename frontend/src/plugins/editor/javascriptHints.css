@@ -1,0 +1,16 @@
+.source-editor .cm-js-warning {
+  text-decoration: underline wavy #efbb54;
+  text-underline-offset: 3px;
+}
+.source-editor .cm-signature,
+.source-editor .cm-completionInfo {
+  font: 13px/1.5 Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 4px 8px;
+  max-width: min(80vw, 440px);
+}
+.source-editor .cm-signature strong {
+  color: #141622;
+  background: #acc9ff;
+}

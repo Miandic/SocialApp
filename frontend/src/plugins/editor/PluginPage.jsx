@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n.js";
 import { useState } from "react";
 import { useSession } from "../../shared/hooks.js";
 import PluginDetails from "./PluginDetails.jsx";
@@ -9,12 +10,12 @@ function PluginLookup({ cancel }) {
   const [id, setId] = useState("");
   const [selected, setSelected] = useState(null);
   return (
-    <section className="plugin-page plugin-lookup" aria-label="Добавить по ID">
+    <section className="plugin-page plugin-lookup" aria-label={t("Add by ID")}>
       <div className="plugin-page-header">
-        <button type="button" className="plugin-icon" aria-label="Вернуться к библиотеке" onClick={cancel}>
+        <button type="button" className="plugin-icon" aria-label={t("Back to library")} onClick={cancel}>
           ←
         </button>
-        <h1>Добавить по ID</h1>
+        <h1>{t("Add by ID")}</h1>
       </div>
       <form
         className="add-by-id"
@@ -24,15 +25,15 @@ function PluginLookup({ cancel }) {
         }}
       >
         <input
-          aria-label="ID плагина"
-          placeholder="ID плагина"
+          aria-label={t("Plugin ID")}
+          placeholder={t("Plugin ID")}
           required
           pattern="[0-9a-fA-F\-]{36}"
           value={id}
           onChange={(event) => setId(event.target.value)}
         />
         <button type="submit" className="btn">
-          Открыть
+          {t("Open")}
         </button>
       </form>
       {selected && (

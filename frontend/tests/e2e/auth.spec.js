@@ -64,7 +64,7 @@ test("switching accounts in one browser hides the previous account's chat and hi
   await expect(messages(page)).toHaveCount(0);
   await login(page, other);
   await showChats(page);
-  await expect(page.locator("#chat-list .chat-name")).toHaveText(["Избранное"]);
+  await expect(page.locator("#chat-list .chat-name")).toHaveText(["Saved Messages"]);
   await expect(chatItem(page, peer.username)).toHaveCount(0);
   await expect(page.locator("#main")).not.toContainText(text);
 
@@ -86,7 +86,7 @@ test("concurrent page requests renew an expired access token together", async ({
   await reloadSignedIn(page);
   await expect(page.locator("#feed-list")).toContainText("No posts yet");
   await showChats(page);
-  await expect(page.locator("#chat-list .chat-name")).toHaveText(["Избранное"]);
+  await expect(page.locator("#chat-list .chat-name")).toHaveText(["Saved Messages"]);
   expect(refreshRequests).toHaveLength(1);
 });
 

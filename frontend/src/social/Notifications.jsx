@@ -1,19 +1,20 @@
+import { t, locale } from "../shared/i18n.js";
 import { notifications } from "../api.js";
 import { useResource, useSession, useTask } from "../shared/hooks.js";
 
 function description({ notification_type: type, data }) {
-  const who = data?.username ? "@" + data.username : "Someone";
+  const who = data?.username ? "@" + data.username : t("Someone");
   switch (type) {
     case "follow":
-      return who + " started following you";
+      return t("{who} started following you", { who });
     case "like":
-      return who + " liked your post";
+      return t("{who} liked your post", { who });
     case "repost":
-      return who + " reposted your post";
+      return t("{who} reposted your post", { who });
     case "mention":
-      return who + " mentioned you";
+      return t("{who} mentioned you", { who });
     case "message":
-      return "New message from " + who;
+      return t("New message from {who}", { who });
     default:
       return type;
   }
@@ -44,25 +45,25 @@ export default function Notifications() {
       <div
         style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}
       >
-        <h2>Notifications</h2>
+        <h2>{t("Notifications")}</h2>
         <button
           className="btn btn-sm btn-outline"
           id="mark-all-btn"
           disabled={mark.busy}
           onClick={() => read()}
         >
-          Mark all read
+          {t("Mark all read")}
         </button>
       </div>
-      {mark.error && <div className="error-msg">{mark.error}</div>}
+      {mark.error && <div className="error-msg">{t(mark.error)}</div>}
       <div className="card" id="notif-list">
         {error ? (
-          <div className="error-msg">{error.message || "Failed to load"}</div>
+          <div className="error-msg">{t(error.message || "Failed to load")}</div>
         ) : !data ? (
-          "Loading..."
+          t("Loading...")
         ) : !data.length ? (
           <div className="muted" style={{ textAlign: "center" }}>
-            No notifications
+            {t("No notifications")}
           </div>
         ) : (
           data.map((item) => (
@@ -75,7 +76,7 @@ export default function Notifications() {
             >
               <div className="notif-text">{description(item)}</div>
               <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-                {new Date(item.created_at).toLocaleString()}
+                {new Date(item.created_at).toLocaleString(locale)}
               </div>
             </div>
           ))

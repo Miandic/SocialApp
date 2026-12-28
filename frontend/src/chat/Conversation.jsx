@@ -1,7 +1,9 @@
+import { locale, t } from "../shared/i18n.js";
+import { useDraft } from "../composer/useDraft.js";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import ContextPopup from "../shared/ContextPopup.jsx";
 import { readDocument } from "../plugins/document.js";
-import SavedDocument from "../plugins/runtime/SavedDocument.jsx";
+import PublishedDocument from "../plugins/runtime/PublishedDocument.jsx";
 import { useSession } from "../shared/hooks.js";
 import { readPositions, useHistory } from "./useHistory.js";
 import Composer from "./composer/Composer.jsx";
@@ -20,14 +22,14 @@ function ContextMenu({ menu, mine, close, onEdit, onDelete }) {
     try {
       await navigator.clipboard.writeText(previewText(menu.message.content, menu.message.message_type));
     } catch {
-      toast("Unable to copy text");
+      toast(t("Unable to copy text"));
     }
   }
 
   return (
     <ContextPopup id="msg-ctx-menu" className="msg-ctx-menu" point={menu} close={close}>
       <button type="button" className="ctx-item view-control" data-action="copy" onClick={() => run(copy)}>
-        Copy text
+        {t("Copy text")}
       </button>
       {menu.plugin && (
         <>
@@ -36,10 +38,10 @@ function ContextMenu({ menu, mine, close, onEdit, onDelete }) {
             className="ctx-item view-control"
             onClick={() => run(() => onEdit(menu.plugin.source))}
           >
-            Код в черновик
+            {t("Edit a copy")}
           </button>
           <button type="button" className="ctx-item view-control" onClick={() => run(menu.plugin.toggle)}>
-            {menu.plugin.collapsed ? "Показать" : "Свернуть"}
+            {menu.plugin.collapsed ? t("Show") : t("Collapse")}
           </button>
         </>
       )}
@@ -50,7 +52,7 @@ function ContextMenu({ menu, mine, close, onEdit, onDelete }) {
           data-action="delete"
           onClick={() => run(() => onDelete(menu.message.id))}
         >
-          Delete for everyone
+          {t("Delete for everyone")}
         </button>
       )}
     </ContextPopup>
@@ -58,7 +60,7 @@ function ContextMenu({ menu, mine, close, onEdit, onDelete }) {
 }
 
 function Message({ msg, previous, mine, status, openMenu, saved }) {
-  const { navigate } = useSession();
+  const { navigate, chat } = useSession();
   const [collapsed, setCollapsed] = useState(false);
   const interactive = msg.message_type === "interactive";
   const source = useMemo(() => (interactive ? readDocument(msg.content) : null), [interactive, msg.content]);
@@ -72,7 +74,7 @@ function Message({ msg, previous, mine, status, openMenu, saved }) {
     previous &&
     previous.sender_id === msg.sender_id &&
     Date.parse(msg.created_at) - Date.parse(previous.created_at) < 180_000;
-  const time = new Date(msg.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const time = new Date(msg.created_at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
   return (
     <div
       className={`message message-${mine ? "mine" : "theirs"}${grouped ? " message-grouped" : ""}`}
@@ -96,10 +98,14 @@ function Message({ msg, previous, mine, status, openMenu, saved }) {
       )}
       <div className={"message-bubble " + (mine ? "bubble-mine" : "bubble-theirs")}>
         <div className="message-text">
-          {canRun && !collapsed ? (
-            <SavedDocument source={source} onMenu={showMenu} />
+          {msg.missingCopy ? (
+            chat.device?.verified
+              ? t("This device has no copy of this message.")
+              : t("Confirm this device to receive encrypted messages.")
+          ) : canRun && !collapsed ? (
+            <PublishedDocument source={source} onMenu={showMenu} />
           ) : interactive ? (
-            source?.preview || "Интерактивное сообщение недоступно"
+            source?.preview || t("Interactive message unavailable")
           ) : (
             <MessageContent content={msg.content} />
           )}
@@ -116,16 +122,16 @@ function Message({ msg, previous, mine, status, openMenu, saved }) {
 export default function Conversation({ chat, client, revision, back }) {
   const { user, navigate, toast } = useSession();
   const [menu, setMenu] = useState(null);
-  const [draft, setDraft] = useState(null);
+  const composer = useDraft(chat.id);
   const list = useRef(null);
   const { entries, error, loading, receipts, typing } = useHistory(chat, client, revision);
   const { mine, read } = readPositions(entries, chat.members, receipts, user.id);
   const lastId = entries.at(-1)?.id;
 
   function edit(source) {
-    if (draft) return toast("Закройте текущий черновик");
+    if (composer.draft) return toast(t("Close the current draft first"));
     const end = source.html.length;
-    setDraft({ source, range: { from: end, to: end }, library: false });
+    composer.setDraft({ source, range: { from: end, to: end }, library: false });
   }
 
   useLayoutEffect(() => {
@@ -135,7 +141,7 @@ export default function Conversation({ chat, client, revision, back }) {
   return (
     <>
       <div className="chat-header" id="chat-header">
-        <button type="button" className="chat-back view-control" aria-label="К списку чатов" onClick={back}>
+        <button type="button" className="chat-back view-control" aria-label={t("Back to chats")} onClick={back}>
           <svg
             width="22"
             height="22"
@@ -164,21 +170,21 @@ export default function Conversation({ chat, client, revision, back }) {
         {chat.is_group && (
           <span className="muted" style={{ fontSize: 13 }}>
             {" "}
-            ({chat.members.length} members)
+            ({t("{count} members", { count: chat.members.length })})
           </span>
         )}
       </div>
       <div className="chat-messages" id="chat-messages" ref={list}>
         {error ? (
-          <div className="error-msg">{error.message || "Failed to load messages"}</div>
+          <div className="error-msg">{error.message || t("Failed to load messages")}</div>
         ) : !loading && !entries.length && chat.is_saved ? (
           <div className="saved-empty">
             <span className="saved-mark" aria-hidden="true" />
-            <strong>Личные заметки и плагины</strong>
+            <strong>{t("Personal notes and plugins")}</strong>
           </div>
         ) : loading || !entries.length ? (
           <div className="muted" style={{ padding: 20, textAlign: "center" }}>
-            {loading ? "Loading messages..." : "No messages yet. Say hello!"}
+            {loading ? t("Loading messages...") : t("No messages yet. Say hello!")}
           </div>
         ) : (
           entries.map((msg, i) => (
@@ -197,7 +203,7 @@ export default function Conversation({ chat, client, revision, back }) {
       <div id="typing-indicator" className="typing-indicator">
         {typing}
       </div>
-      <Composer disabled={loading || !!error} chat={chat} client={client} draft={draft} setDraft={setDraft} />
+      <Composer disabled={loading || !!error} chat={chat} client={client} {...composer} />
       {menu && (
         <ContextMenu
           menu={menu}

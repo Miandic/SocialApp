@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n.js";
 import { readDocument } from "../../plugins/document.js";
 
 // Wire data is untrusted. Unknown formats must still be readable as plain text.
@@ -49,19 +50,19 @@ export function parseContent(content) {
 }
 
 export function previewText(content, type) {
-  if (type === "interactive") return readDocument(content)?.preview || "Интерактивное сообщение";
+  if (type === "interactive") return readDocument(content)?.preview || t("Interactive message");
   const value = parseContent(content);
   switch (value.kind) {
     case "text":
       return value.spans.map((span) => span.text).join("");
     case "media":
-      return value.items[0].mime?.startsWith("video/") ? "🎥 Video" : "🖼️ Photo";
+      return value.items[0].mime?.startsWith("video/") ? t("🎥 Video") : t("🖼️ Photo");
     case "file":
-      return "📎 " + (value.file.name || "File");
+      return "📎 " + (value.file.name || t("File"));
     case "gallery": {
       const caption = value.caption && parseContent(value.caption);
       const text = caption?.spans?.map((span) => span.text).join("");
-      const label = value.items.length > 1 ? "🖼️ " + value.items.length + " photos" : "🖼️ Photo";
+      const label = value.items.length > 1 ? "🖼️ " + t("{count} photos", { count: value.items.length }) : t("🖼️ Photo");
       return text ? text + " [" + label + "]" : label;
     }
   }

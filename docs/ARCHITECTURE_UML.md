@@ -189,8 +189,15 @@ flowchart TB
     pages --> api["api.js<br/>REST, JWT и WebSocket"]
     chat --> api
     chat --> crypto["crypto.js<br/>ключи веб-устройств"]
-    chat --> composer["Composer и MessageContent"]
+    chat --> composer["Общий Composer"]
+    pages --> composer
     composer --> emoji["Эмодзи<br/>npm run copy-emoji"]
+    composer --> editor["DocumentComposer<br/>библиотека и CodeMirror"]
+    editor --> hints["Web Worker<br/>TypeScript и plugin.d.ts"]
+    editor --> frame["DocumentFrame<br/>одна песочница на документ"]
+    chat --> published["PublishedDocument<br/>свои посты и Избранное"]
+    pages --> published
+    published --> frame
     api --> tokens["localStorage<br/>access_token и refresh_token"]
     api --> rest["HTTP fetch /api"]
     api --> ws["WebSocket<br/>/api/messenger/ws"]
@@ -311,27 +318,27 @@ sequenceDiagram
     participant B as Браузер
     participant API as Media API
     participant S3 as Публичный бакет
-    participant Posts as Posts API
+    participant Users as Users API
 
     B->>API: POST /api/media/upload с файлами и Bearer JWT
     API->>API: Проверить авторизацию и размер запроса
     API->>S3: PutObject
     S3-->>API: Объект сохранён
     API-->>B: Массив пар url и key
-    B->>Posts: POST /api/posts с content и media_urls
-    Posts-->>B: Пост со ссылками
+    B->>Users: PATCH /api/users/profile с avatar_url
+    Users-->>B: Обновлённый профиль
     B->>S3: Получить файл по URL
 ```
 
-Лимит тела multipart-запроса — 200 МиБ. [Веб-клиент](../frontend/src/social/Posts.jsx) загружает файлы до публикации и при повторной попытке может использовать уже полученные URL. Локально браузер читает файлы напрямую из MinIO, на стенде — через Caddy.
+Лимит тела multipart-запроса — 200 МиБ. Схема показывает загрузку [аватара](../frontend/src/social/Profile.jsx). Локально браузер читает файлы напрямую из объектного хранилища, на стенде — через Caddy.
 
-**Веб-чат** загружает вложения в тот же публичный бакет. Шифрование сообщения защищает переданную ссылку, сами байты загружаются без сквозного шифрования.
+**Веб-чат и посты** сохраняют просмотр старых медиа. Общий редактор отправляет текст или снимок документа. Выбор файлов через плагины запланирован на [этапе 9](ROADMAP.md#этап-9-медиа-и-файлы).
 
 **Нативный клиент** шифрует файл до 8 МиБ перед отправкой. `PUT /api/e2e/v1/groups/{group}/files/{object}` передаёт шифротекст через бэкенд в приватный бакет. Получатель запрашивает его через `GET` по тому же пути. Ключ и имя файла входят в зашифрованное MLS-сообщение.
 
 ## 9. Данные PostgreSQL
 
-**Социальные функции и веб-чат** (миграции `0001`, `0002` и `0007`)
+**Социальные функции и веб-чат** (включая [миграцию 0013](../backend/migrations/0013_post_documents.sql) для снимков постов)
 
 ```mermaid
 erDiagram
@@ -372,6 +379,7 @@ erDiagram
       uuid id PK
       uuid author_id FK
       text content
+      jsonb document
       text_array media_urls
     }
     POST_LIKES {

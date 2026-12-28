@@ -1,6 +1,7 @@
+import { t } from "../shared/i18n.js";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { COLOR_PALETTE, GOOGLE_FONTS, loadGoogleFont, sizes } from "../content/styles.js";
+import { COLOR_PALETTE, GOOGLE_FONTS, loadGoogleFont, sizes } from "../chat/content/styles.js";
 import { applyFormat, selectionIn } from "./editor.js";
 
 const actions = [
@@ -34,7 +35,7 @@ function FontList({ apply }) {
 
   return (
     <>
-      <div className="subpanel-title">Size</div>
+      <div className="subpanel-title">{t("Size")}</div>
       <div className="size-row">
         {Object.keys(sizes).map((key) => (
           <button key={key} className="fmt-btn size-btn" data-size={key} onClick={() => apply("size:" + key)}>
@@ -43,12 +44,12 @@ function FontList({ apply }) {
         ))}
       </div>
       <div className="subpanel-title" style={{ marginTop: 10 }}>
-        Font
+        {t("Font")}
       </div>
       <input
         id="font-search"
         className="font-search"
-        placeholder="Search fonts..."
+        placeholder={t("Search fonts...")}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
       />
@@ -73,7 +74,7 @@ function Colors({ apply }) {
   const custom = useRef(null);
   return (
     <>
-      <div className="subpanel-title">Color</div>
+      <div className="subpanel-title">{t("Color")}</div>
       <div className="color-grid">
         {COLOR_PALETTE.map((color) =>
           color === "custom" ? (
@@ -81,7 +82,7 @@ function Colors({ apply }) {
               key={color}
               className="color-swatch color-custom"
               data-color={color}
-              title="Custom"
+              title={t("Custom")}
               onClick={() => custom.current.click()}
             >
               🎨
@@ -102,7 +103,7 @@ function Colors({ apply }) {
         type="color"
         hidden
         id="custom-color-input"
-        aria-label="Custom chat text color"
+        aria-label={t("Custom chat text color")}
         ref={custom}
         onChange={(e) => apply("color:" + e.target.value)}
       />
@@ -145,7 +146,7 @@ export default function FormatMenu({ editor }) {
 
   if (!selection) return null;
   const rect = selection.getBoundingClientRect();
-  const top = Math.max(8, rect.top - 52);
+  const top = Math.max((window.visualViewport?.offsetTop ?? 0) + 8, rect.top - 52);
   const left = Math.max(8, Math.min(rect.left + rect.width / 2 - 170, innerWidth - 360));
   return createPortal(
     <div
@@ -156,7 +157,7 @@ export default function FormatMenu({ editor }) {
     >
       <div id="fmt-menu" className="fmt-menu" style={{ display: "flex", top, left }}>
         {actions.map(([key, title, symbol]) => (
-          <button key={key} className="fmt-btn" data-fmt={key} title={title} onClick={() => action(key)}>
+          <button key={key} className="fmt-btn" data-fmt={key} title={t(title)} onClick={() => action(key)}>
             {symbol}
           </button>
         ))}
@@ -167,8 +168,8 @@ export default function FormatMenu({ editor }) {
           className="fmt-subpanel"
           style={{
             left: Math.min(left, innerWidth - 240),
-            bottom: innerHeight - top + 6,
-            maxHeight: Math.max(100, top - 12),
+            ...(top < 170 ? { top: top + 52 } : { bottom: innerHeight - top + 6 }),
+            maxHeight: top < 170 ? innerHeight - top - 60 : top - 12,
             overflowY: "auto",
           }}
         >

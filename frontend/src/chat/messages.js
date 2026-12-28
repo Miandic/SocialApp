@@ -1,3 +1,4 @@
+import { t } from "../shared/i18n.js";
 import { devices, messenger } from "../api.js";
 import { decryptMessage, encryptForDevices, loadHistorySnapshot, preloadSession } from "../crypto.js";
 
@@ -6,7 +7,7 @@ const BUNDLE_TTL = 60_000;
 
 export async function decodeMessage(message) {
   const { sender_device_id: id, encrypted_content: content, nonce } = message;
-  if (content === "e2ee") return { ...message, content: LOCKED };
+  if (content === "e2ee" && !nonce) return { ...message, content: LOCKED, missingCopy: true };
   if (!id || !nonce) return { ...message, content };
   try {
     return { ...message, content: await decryptMessage(content, nonce, id, message.sender_identity_key) };
@@ -67,7 +68,7 @@ export function messageStore(device, send) {
     } else {
       const bundles = await getBundles(chat);
       if (!bundles.length)
-        throw new Error("Cannot send: encryption keys not loaded. Try reopening the chat.");
+        throw new Error(t("Cannot send: encryption keys not loaded. Try reopening the chat."));
       msg.device_ciphertexts = await encryptForDevices(content, bundles);
     }
     send(msg);
@@ -86,7 +87,7 @@ export function messageStore(device, send) {
 export async function shareHistory(userId, client, recipientId) {
   const bundles = await devices.getUserBundles(userId);
   const recipient = bundles.find((b) => b.device_id === recipientId);
-  if (!recipient) throw new Error("Recipient device bundle not found");
+  if (!recipient) throw new Error(t("Recipient device bundle not found"));
   const snapshot = { version: 1, chats: {} };
   for (const chat of await messenger.listChats(client.device.id)) {
     const entries = await client.history(chat);

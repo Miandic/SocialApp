@@ -7,7 +7,7 @@ test("direct chat opens once, delivers literal multiline text and reloads in ord
   const [alice, bob] = await Promise.all([app.createAccount("alice"), app.createAccount("bob")]);
   const [sender, recipient] = await Promise.all([app.newPage(alice), app.newPage(bob)]);
   await showChats(recipient);
-  await expect(recipient.locator("#chat-list .chat-name")).toHaveText(["Избранное"]);
+  await expect(recipient.locator("#chat-list .chat-name")).toHaveText(["Saved Messages"]);
   await createDirectChat(sender, bob);
   await expect(sender.locator("#chat-messages")).toContainText("No messages yet");
 
@@ -219,12 +219,14 @@ test("live messages and switching chats are safe while an older history response
     "Previously stored in the first chat", "Arrived while loading history",
   ]);
 
+  // Re-selecting an active conversation preserves the editor and does not reload history.
+  await openChat(page, secondPeer.username);
   await withDelayedHistory(() => openChat(page, secondPeer.username));
   await expectChat(page, secondPeer.username);
   await expect(messages(page).locator(".message-text")).toHaveText(["Only the second chat contains this"]);
 });
 
-test("returning to chats reuses the socket and cleans up the previous editor", async ({ app }) => {
+test("returning to chats reuses the socket, closes emoji and restores the draft", async ({ app }) => {
   const [owner, peer] = await Promise.all([app.createAccount("editor"), app.createAccount("compose")]);
   const page = await app.newPage(owner);
   const sockets = [];
@@ -237,7 +239,7 @@ test("returning to chats reuses the socket and cleans up the previous editor", a
   await expect(page.locator("#emoji-dock")).toHaveCount(0);
   await showChats(page);
   await openChat(page, peer.username);
-  await expect(composer(page)).toBeEmpty();
+  await expect(composer(page)).toHaveText("An unsent draft");
   await sendText(page, "Still connected");
   await expect(messages(page)).toHaveCount(1);
   expect(sockets.filter(socket => socket.url().includes("/api/messenger/ws"))).toHaveLength(0);

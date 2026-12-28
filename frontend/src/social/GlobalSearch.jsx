@@ -1,3 +1,4 @@
+import { t } from "../shared/i18n.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { search } from "../api.js";
 import Avatar from "../shared/Avatar.jsx";
@@ -35,7 +36,7 @@ function Results({ query, close }) {
           hasMore: page.has_more,
         }));
       } catch (err) {
-        if (!controller.signal.aborted) setError(err.message || "Ошибка поиска");
+        if (!controller.signal.aborted) setError(err.message || "Search failed");
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
@@ -51,8 +52,8 @@ function Results({ query, close }) {
   return (
     <div className="search-results" aria-busy={loading}>
       {users.length > 0 && (
-        <section aria-label="Пользователи">
-          <h2>Пользователи</h2>
+        <section aria-label={t("Users")}>
+          <h2>{t("Users")}</h2>
           {users.map((user) => (
             <a key={user.id} href={profileUrl(user.username)} onClick={close}>
               <Avatar small profile={user} />
@@ -65,8 +66,8 @@ function Results({ query, close }) {
         </section>
       )}
       {plugins.length > 0 && (
-        <section aria-label="Плагины">
-          <h2>Плагины</h2>
+        <section aria-label={t("Plugins")}>
+          <h2>{t("Plugins")}</h2>
           {plugins.map((plugin) => (
             <a key={plugin.id} href={pluginUrl(plugin.id)} onClick={close}>
               <span className="search-plugin-icon" aria-hidden="true">&lt;/&gt;</span>
@@ -80,16 +81,16 @@ function Results({ query, close }) {
         </section>
       )}
       {loading ? (
-        <p role="status">Поиск…</p>
+        <p role="status">{t("Searching…")}</p>
       ) : error ? (
         <p role="alert">
-          {error} <button type="button" className="view-control" onClick={() => setRetry(retry + 1)}>Повторить</button>
+          {t(error)} <button type="button" className="view-control" onClick={() => setRetry(retry + 1)}>{t("Retry")}</button>
         </p>
       ) : !loaded ? (
-        <p role="status">Ничего не найдено</p>
+        <p role="status">{t("No results found")}</p>
       ) : hasMore && (
         <button type="button" className="view-control search-more" onClick={() => setOffset(loaded)}>
-          Показать ещё
+          {t("Show more")}
         </button>
       )}
     </div>
@@ -137,7 +138,7 @@ function SearchDialog({ close }) {
     <dialog
       className="global-search"
       ref={dialog}
-      aria-label="Поиск"
+      aria-label={t("Search")}
       onKeyDown={onKeyDown}
       onCancel={close}
       onClick={(event) => { if (event.target === dialog.current) close(); }}
@@ -147,14 +148,14 @@ function SearchDialog({ close }) {
         <input
           ref={input}
           type="search"
-          aria-label="Пользователи и плагины"
-          placeholder="Пользователи и плагины"
+          aria-label={t("Users and plugins")}
+          placeholder={t("Users and plugins")}
           autoComplete="off"
           maxLength={100}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
-        <button type="button" className="view-control" aria-label="Закрыть поиск" onClick={close}>×</button>
+        <button type="button" className="view-control" aria-label={t("Close search")} onClick={close}>×</button>
       </div>
       {term && term !== "@" && <Results key={term} query={term} close={close} />}
     </dialog>
@@ -173,7 +174,7 @@ export default function GlobalSearch() {
         aria-expanded={open}
         onClick={() => setOpen(true)}
       >
-        <SearchIcon /> Поиск
+        <SearchIcon /> {t("Search")}
       </button>
       {open && <SearchDialog close={close} />}
     </>

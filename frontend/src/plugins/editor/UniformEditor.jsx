@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n.js";
 import { useRef, useState } from "react";
 import { createUniform, isNumeric, maxUniforms, nameError, uniformTypes } from "../uniforms.js";
 
@@ -21,7 +22,7 @@ function NumericSettings({ field, update }) {
   return (
     <>
       <label>
-        Способ ввода
+        {t("Input method")}
         <select
           value={control}
           onChange={(event) => {
@@ -32,13 +33,13 @@ function NumericSettings({ field, update }) {
             }
           }}
         >
-          <option value="number">Ввод числа</option>
-          <option value="range">Ползунок</option>
+          <option value="number">{t("Number input")}</option>
+          <option value="range">{t("Slider")}</option>
         </select>
       </label>
       {control === "range" && (
         <div className="uniform-limits">
-          {Object.entries({ min: "Минимум", max: "Максимум", step: "Шаг" }).map(([key, label]) => (
+          {Object.entries({ min: t("Minimum"), max: t("Maximum"), step: t("Step") }).map(([key, label]) => (
             <NumberSetting
               key={key}
               label={label}
@@ -50,7 +51,7 @@ function NumericSettings({ field, update }) {
         </div>
       )}
       <NumberSetting
-        label="По умолчанию"
+        label={t("Default")}
         integer={integer}
         value={field.initial}
         change={(initial) => update({ initial })}
@@ -74,18 +75,18 @@ function EnumSettings({ field, update }) {
       {options.map((option, i) => (
         <div key={i} className="uniform-option">
           <label>
-            Название варианта
+            {t("Option name")}
             <input value={option.label} onChange={(event) => edit(i, { label: event.target.value })} />
           </label>
           <label>
-            Значение
+            {t("Value")}
             <input value={option.value} onChange={(event) => edit(i, { value: event.target.value })} />
           </label>
           <button
             type="button"
             className="plugin-icon"
             disabled={options.length === 1}
-            aria-label={"Удалить вариант " + (i + 1)}
+            aria-label={t("Delete option {number}", { number: i + 1 })}
             onClick={() => remove(i)}
           >
             ×
@@ -97,10 +98,10 @@ function EnumSettings({ field, update }) {
         className="library-link"
         onClick={() => update({ options: [...options, { label: "", value: "" }] })}
       >
-        + Добавить вариант
+        {t("+ Add option")}
       </button>
       <label>
-        По умолчанию
+        {t("Default")}
         <select value={initial} onChange={(event) => update({ initial: event.target.value })}>
           {options.map((option, i) => (
             <option key={i} value={option.value}>
@@ -126,7 +127,7 @@ function UniformForm({ fields, index, change, rename }) {
   return (
     <div className="uniform-form">
       <label>
-        Имя
+        {t("Name")}
         <input
           value={name}
           onChange={(event) => update({ name: event.target.value })}
@@ -136,18 +137,18 @@ function UniformForm({ fields, index, change, rename }) {
         />
       </label>
       <label>
-        Тип
+        {t("Type")}
         <select
           value={type}
           onChange={(event) => change({ ...createUniform(event.target.value), name, label })}
         >
           {uniformTypes.map((option) => (
-            <option key={option}>{option}</option>
+            <option key={option} value={option}>{t(option)}</option>
           ))}
         </select>
       </label>
       <label className="uniform-label">
-        Подпись
+        {t("Label")}
         <input value={label} onChange={(event) => update({ label: event.target.value })} />
       </label>
       {isNumeric(type) ? (
@@ -161,11 +162,11 @@ function UniformForm({ fields, index, change, rename }) {
             checked={initial}
             onChange={(event) => update({ initial: event.target.checked })}
           />
-          По умолчанию
+          {t("Default")}
         </label>
       ) : (
         <label>
-          По умолчанию
+          {t("Default")}
           <input
             type={type === "Color" ? "color" : "text"}
             value={initial}
@@ -192,7 +193,7 @@ export default function UniformEditor({ fields, change, rename }) {
   }
 
   return (
-    <div className="uniform-editor" role="tabpanel" aria-label="Uniforms">
+    <div className="uniform-editor" role="tabpanel" aria-label={t("Uniforms")}>
       {fields.map((field, i) => (
         <div className="uniform-row" key={i}>
           <div className="uniform-summary">
@@ -201,13 +202,13 @@ export default function UniformEditor({ fields, change, rename }) {
               aria-expanded={active === i}
               onClick={() => setActive(active === i ? null : i)}
             >
-              <span>{field.name || "Новый параметр"}</span>
-              <small>{field.type}</small>
+              <span>{field.name || t("New parameter")}</span>
+              <small>{t(field.type)}</small>
             </button>
             <button
               type="button"
               className="plugin-icon"
-              aria-label={"Удалить параметр " + (field.name || i + 1)}
+              aria-label={t("Delete parameter {name}", { name: field.name || i + 1 })}
               onClick={() => remove(i)}
             >
               ×
@@ -224,7 +225,7 @@ export default function UniformEditor({ fields, change, rename }) {
         </div>
       ))}
       <button className="library-link" type="button" disabled={fields.length >= maxUniforms} onClick={add}>
-        + Добавить параметр
+        {t("+ Add parameter")}
       </button>
     </div>
   );

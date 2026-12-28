@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { MAX_BYTES, serializeDocument } from "../document.js";
+import { locale } from "../../shared/i18n.js";
+import { createDocument, MAX_BYTES } from "../document.js";
 
 function inspect(input) {
   const { source } = input.snapshot();
@@ -8,7 +9,7 @@ function inspect(input) {
     const length = source.html.length + source.css.length + source.js.length;
     const issue = length <= MAX_BYTES ? input.syntaxIssue() : null;
     if (issue) return { source, issue };
-    return { source, content: serializeDocument(source) };
+    return { source, document: createDocument(source) };
   } catch (error) {
     return { source, issue: { message: error.message } };
   }
@@ -16,6 +17,7 @@ function inspect(input) {
 
 export default function useDraftCheck(editor, preview) {
   const [checked, setChecked] = useState(null);
+  const [checking, setChecking] = useState(false);
   const [runtime, setRuntime] = useState(null);
 
   useEffect(() => {
@@ -25,11 +27,12 @@ export default function useDraftCheck(editor, preview) {
     const check = () => {
       const { source, issue } = inspect(input);
       setChecked({ id: ++id, source, issue });
+      setChecking(false);
     };
     check();
     const unsubscribe = input.subscribe(() => {
-      // A previous successful check never authorizes sending the next edit.
-      setChecked(null);
+      // Keep the last diagnostic readable during typing, but never send or run a stale result.
+      setChecking(true);
       clearTimeout(timer);
       timer = setTimeout(check, 400);
     });
@@ -37,20 +40,21 @@ export default function useDraftCheck(editor, preview) {
       clearTimeout(timer);
       unsubscribe();
     };
-  }, [editor]);
+  }, [editor, locale]);
 
   const issue = checked?.issue ?? (preview && runtime?.id === checked?.id ? runtime : null);
+  const showIssue = issue && (preview || Object.values(checked.source).some((part) => part.trim()));
   useEffect(() => {
     if (!preview) setRuntime(null);
     editor.current?.markIssue(issue);
   }, [editor, preview, issue]);
 
-  function contentToSend() {
+  function documentToSend() {
     const result = inspect(editor.current);
-    if (!result.issue) return result.content;
+    if (!result.issue) return result.document;
     setChecked(result);
     return null;
   }
 
-  return { checked, issue, setRuntime, contentToSend };
+  return { checked: checking ? null : checked, issue: showIssue ? issue : null, setRuntime, documentToSend };
 }

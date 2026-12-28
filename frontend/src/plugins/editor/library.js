@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n.js";
 import { useEffect } from "react";
 import { plugins } from "../../api.js";
 import { useResource, useSession } from "../../shared/hooks.js";
@@ -26,7 +27,7 @@ export function versionSource({ html, css, js, kind, uniforms, resources = [] })
 
 export function localTemplates(key) {
   const list = JSON.parse(localStorage.getItem(key) || "[]");
-  if (!Array.isArray(list)) throw new Error("Не удалось прочитать локальные шаблоны");
+  if (!Array.isArray(list)) throw new Error(t("Could not read local templates"));
   return list;
 }
 

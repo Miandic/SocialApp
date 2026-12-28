@@ -3,7 +3,7 @@ import { decodeHTMLAttribute, escapeAttribute } from "entities";
 import { scopeAttribute, scopeCSS } from "./css.js";
 import { editsFor, localNames, owner } from "./names.js";
 
-function readAttribute(node, text) {
+export function readAttribute(node, text) {
   const key = node.getChild("AttributeName");
   const token = node.getChild("AttributeValue") ?? node.getChild("UnquotedAttributeValue");
   if (!key || !token) return null;

@@ -58,7 +58,8 @@
 }
 .plugin-heading { justify-content: space-between; }
 .plugin-heading h3 { font-size: 15px; }
-.plugin-frame { display: block; width: 100%; border: 0; background: transparent; }
+.plugin-viewport { width: 100%; overflow: clip; }
+.plugin-frame { display: block; border: 0; background: transparent; }
 .plugin-error { color: #fca5a5; font-size: 13px; overflow-wrap: anywhere; }
 .message-runtime-error { display: grid; justify-items: start; gap: 10px; padding: 4px 0; line-height: 1.45; }
 .message-runtime-error .plugin-error > div { margin-top: 4px; color: var(--text); }
@@ -69,20 +70,61 @@
   border: 1px solid #373759;
 }
 
+.document-workspace {
+  display: flex;
+  height: clamp(310px, 60dvh, 640px);
+  min-height: 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.document-workspace[data-expanded=true] {
+  position: fixed;
+  inset: 12px;
+  height: auto;
+  z-index: 20;
+  box-shadow: 0 0 0 16px #000b;
+}
 .document-composer {
+  --feedback-height: 22px;
   position: relative;
   min-width: 0;
-  flex: none;
+  min-height: 0;
+  flex: 1;
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
   font-size: 14px;
 }
+.document-code { grid-row: 4; min-height: 0; min-width: 0; }
+.document-code .source-editor, .document-code .source-editor .cm-editor { height: 100%; }
+.document-composer[data-preview=true] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .document-actions {
+  grid-column: 1 / -1;
   justify-content: flex-end;
-  padding: 0 12px;
+  padding: 6px 12px 0;
   border-bottom: 1px solid #383842;
 }
 .document-actions .btn { margin-bottom: 5px; }
+.document-submit svg { display: none; }
 .document-actions .btn:disabled { opacity: .5; cursor: not-allowed; }
-.source-error { background: var(--surface); padding: 6px 12px; line-height: 1.4; max-height: 4em; overflow-y: auto; }
+/* The editor and its last visible line stay put while validation catches up. */
+.source-feedback {
+  grid-column: 1 / -1;
+  grid-row: 5;
+  flex: none;
+  height: var(--feedback-height);
+  min-width: 0;
+  background: #121214;
+}
+.source-error {
+  height: 100%;
+  padding: 2px 10px;
+  line-height: 16px;
+  align-content: safe center;
+  overflow-y: auto;
+  background: #261b20;
+  scrollbar-width: thin;
+}
 .preview-tab {
   margin-left: auto;
   background: var(--surface);
@@ -127,32 +169,89 @@
 .source-editor .cm-completionDetail { color: #c2c7df; font: 12px system-ui; margin-left: 12px; }
 .source-editor .cm-completionInfo { overflow-wrap: anywhere; max-height: 25dvh; overflow-y: auto; }
 .document-preview, .discard-source {
-  position: absolute;
   z-index: 3;
-  left: 10px;
-  right: 10px;
-  bottom: calc(100% + 6px);
-  max-height: min(34dvh, 420px);
   overflow: auto;
   padding: 10px 14px;
   background: #181820;
   border: 1px solid #434464;
   border-radius: 12px;
+}
+.document-preview .plugin-heading small {
+  color: #b6b6c6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.document-preview {
+  position: relative;
+  grid-column: 2;
+  grid-row: 2 / 5;
+}
+.preview-pending {
+  position: absolute;
+  inset: 0;
+  padding-inline: inherit;
+  visibility: hidden;
+  overflow: hidden;
+}
+.discard-source {
+  position: absolute;
+  inset: 46px 10px auto;
+  max-height: min(34dvh, 420px);
+  justify-content: flex-end;
+  flex-wrap: wrap;
   box-shadow: 0 10px 40px #0009;
 }
-.document-preview .plugin-error { margin: 6px 0; line-height: 1.45; }
-.document-preview .plugin-error div { color: #b6b6c6; }
-.preview-pending { position: absolute; inset: 0 14px; visibility: hidden; overflow: hidden; }
-.discard-source { justify-content: flex-end; flex-wrap: wrap; }
+@media (min-width: 960px) {
+  #app {
+    --plugin-panel-width: clamp(288px, 23vw, 340px);
+  }
+  /* The chat owns the right column, so the library spans both messages and code. */
+  .chat-main:has(.document-workspace[data-expanded=false] > .plugin-library) {
+    padding-right: var(--plugin-panel-width);
+  }
+  .chat-main .document-workspace[data-expanded=false] {
+    height: clamp(240px, 42dvh, 430px);
+    max-height: 58%;
+    border: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+  }
+  .chat-main .document-workspace[data-expanded=false] > .plugin-library {
+    position: absolute;
+    inset: 0 0 0 auto;
+  }
+  /* Feed pages scroll with the document. Keep their library in the viewport. */
+  #app:has(#main > .document-workspace[data-expanded=false] > .plugin-library):not(:has(.plugin-page)) {
+    margin-right: max(var(--plugin-panel-width), (100% - 900px) / 2);
+  }
+  #main > .document-workspace[data-expanded=false] > .plugin-library {
+    position: fixed;
+    inset: 0 0 0 auto;
+  }
+}
 .plugin-library {
-  position: absolute;
-  inset: 0 0 0 auto;
-  width: var(--library-width);
+  flex: none;
+  width: var(--plugin-panel-width);
   padding: 14px;
   background: #161618;
   border-left: 1px solid #303036;
   overflow-y: auto;
+  overscroll-behavior: contain;
   font-size: 14px;
+}
+/* Restoring the list position must leave the tabs and quick tools in view. */
+.plugin-library:has(.library-filters) {
+  display: flex;
+  flex-direction: column;
+}
+.plugin-library :is(.library-filters, .quick-tools) { flex: none; }
+.plugin-library .plugin-grid {
+  min-height: 0;
+  grid-auto-rows: max-content;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
 }
 .plugin-library p, .plugin-popup p {
   margin: 12px 0;
@@ -197,6 +296,7 @@
 }
 .plugin-card small { color: #a4a4b4; }
 .plugin-grid > p { grid-column: 1 / -1; }
+.library-empty { text-align: center; }
 .plugin-grid.profile-plugins {
   grid-template-columns: repeat(auto-fill, minmax(min(126px, 100%), 1fr));
   gap: 12px;
@@ -261,10 +361,8 @@
 }
 .library-filters {
   justify-content: space-between;
-  margin: 10px 0 6px;
-  padding: 3px;
-  background: #101013;
-  border-radius: 9px;
+  margin: 6px 0 12px;
+  border-bottom: 1px solid var(--border);
   gap: 2px;
 }
 .library-filters button, .library-link,
@@ -285,10 +383,16 @@
   line-height: 18px;
   font-size: 13px;
   color: #b1b1c1;
-  padding: 6px 4px;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  padding: 8px 4px;
 }
 .library-filters button:nth-last-child(-n+2) { font-size: 18px; }
-.library-filters [aria-pressed=true], .version-choice[aria-pressed=true] {
+.library-filters [aria-pressed=true] {
+  color: #e0e5ff;
+  border-bottom-color: var(--accent);
+}
+.version-choice[aria-pressed=true] {
   background: #292946;
   color: #dbdfff;
 }
@@ -535,31 +639,26 @@
 .template-actions { margin-top: 18px; justify-content: flex-end; }
 .template-actions .btn { font-size: 13px; padding: 9px 13px; }
 .template-actions .btn:disabled { opacity: .5; cursor: default; }
-@media (min-width: 960px) {
-  .chat-main:has(.plugin-library) {
-    --library-width: clamp(272px, 27vw, 310px);
-    padding-right: var(--library-width);
-  }
-}
 @media (max-width: 959px) {
+  .document-workspace { flex-direction: column; }
   .plugin-library {
     position: static;
     width: 100%;
-    max-height: min(41dvh, 380px);
+    max-height: min(30dvh, 300px);
     flex: 0 1 auto;
     min-height: 0;
     padding: 15px 18px max(20px, env(safe-area-inset-bottom));
     border: 0;
     border-top: 1px solid var(--border);
   }
-  .chat-main:has(.plugin-library) .cm-editor { height: clamp(60px, 14dvh, 128px); }
   .plugin-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .plugin-library .plugin-grid { scroll-snap-type: y proximity; }
+  .plugin-library .plugin-card { scroll-snap-align: start; gap: 4px; }
   .plugin-library p { margin: 6px 0; }
   .plugin-card { min-height: 84px; padding: 6px 3px; }
   .plugin-card strong { font-size: 12px; }
-  .plugin-library .template-sample { max-height: 110px; overflow: auto; }
   .plugin-library .uniform { margin: 9px 0; }
-  .plugin-library .template-actions { position: sticky; bottom: -1px; background: #161618; padding-block: 4px; }
+  .plugin-library .template-actions { margin-top: 8px; }
 }
 @media (max-width: 520px) {
   .plugin-library { padding-inline: 10px; }
@@ -571,11 +670,195 @@
   .preview-tab { padding-inline: 8px; font-size: 13px; }
   .source-tabs [role=tab] { padding-inline: 8px; }
   .source-editor .cm-editor { height: clamp(95px, 22dvh, 180px); }
-  .document-preview { max-height: 28dvh; }
 }
 @media (max-width: 370px) {
   .plugin-code .source-tabs { padding-inline: 4px; }
   .plugin-code .source-tabs [role=tab] { padding-inline: 6px; font-size: 13px; }
   .plugin-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .chat-input:has(.plugin-toggle) .chat-input-field { padding-inline: 6px; }
+}
+
+.quick-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+  margin: 6px 0 10px;
+}
+.quick-tools .form-group { margin: 0; }
+.quick-tools .post-default { grid-column: 1 / -1; grid-row: 2; font-size: 13px; }
+.quick-tools .emoji-btn { width: 40px; height: 40px; }
+.quick-tools select {
+  width: 100%;
+  padding: 9px;
+  font-size: 16px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+@media (max-width: 700px), (max-width: 959px) and (max-height: 640px) {
+  .chat-input:has(.plugin-toggle) .emoji-btn,
+  .post-composer .emoji-btn, .post-composer .post-default, .source-open { display: none; }
+  #post-content { flex-basis: 0; min-height: 40px; }
+  .post-composer { padding: 8px; }
+  .chat-input-field { font-size: 16px; max-height: min(160px, 36dvh); }
+  .plugin-toggle { width: 38px; height: 38px; }
+  #app:has(.chat-layout) { height: var(--visible-height, 100dvh); }
+  /* The keyboard may resize only the visual viewport, leaving media queries unchanged. */
+  #app:has(.document-workspace[data-expanded=false]):not(:has(.plugin-page)) {
+    position: relative;
+    top: var(--visible-top, 0px);
+    height: var(--visible-height, 100dvh);
+    container: composing / size;
+  }
+  @container composing (height < 520px) {
+    #header, .typing-indicator { display: none; }
+    .chat-messages { padding-block: 0; }
+  }
+  @container composing (height < 640px) {
+    #header:has(+ #main .plugin-library) { display: none; }
+  }
+  @container composing (height < 390px) {
+    .chat-header { display: none; }
+  }
+  @container composing (height < 460px) {
+    .chat-main:has(.plugin-library) .chat-header { display: none; }
+  }
+  .document-workspace {
+    --screen-height: var(--visible-height, 100dvh);
+    flex: none;
+    height: auto;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .document-workspace[data-expanded=true] {
+    container: composing / size;
+    top: var(--visible-top, 0px);
+    left: 0;
+    right: 0;
+    bottom: auto;
+    height: var(--screen-height);
+    border: 0;
+    border-radius: 0;
+  }
+  .document-composer { --feedback-height: 36px; display: flex; flex-direction: column; }
+  @container composing (height < 380px) {
+    .document-composer { --feedback-height: 20px; }
+  }
+  .document-actions, .source-tabs { flex: none; }
+  .document-code { flex: 1; }
+  .document-workspace[data-expanded=false] .document-composer { flex: none; }
+  .document-workspace[data-expanded=false] .document-code {
+    flex: none;
+    height: clamp(90px, var(--screen-height) * .22, 180px);
+  }
+  .document-workspace[data-expanded=false]:has(.plugin-library) .document-code {
+    /* Only take space from the code when the keyboard leaves no room below it. */
+    height: clamp(48px, min(var(--screen-height) * .2, var(--screen-height) - 268px - var(--feedback-height)), 170px);
+  }
+  .document-preview {
+    flex: none;
+    max-height: min(420px, calc(var(--screen-height) * .34));
+    padding: 6px 10px;
+  }
+  /* The chat composer sits at the bottom. Float the result over the messages.
+     The feed starts at the top, so its preview stays in the page flow. */
+  .chat-main .document-workspace[data-expanded=false] .document-preview {
+    position: absolute;
+    inset: auto 6px calc(100% + 6px);
+    box-shadow: 0 10px 40px #0009;
+  }
+  .document-code .cm-editor { font-size: 16px; }
+  .document-code .cm-tooltip-autocomplete > ul { max-height: min(100%, calc(var(--visible-height, 100dvh) * .32)); }
+  .plugin-library {
+    flex: none;
+    max-height: min(380px, max(160px, calc(var(--screen-height) * .46)));
+    padding-block: 8px max(10px, env(safe-area-inset-bottom));
+  }
+  /* The chat header can consume part of the keyboard viewport in landscape.
+     Let the card list take the remaining space without clipping the bottom row. */
+  .chat-main .document-workspace[data-expanded=false]:has(.plugin-library),
+  .chat-main .document-workspace[data-expanded=false] > .plugin-library {
+    flex-shrink: 1;
+  }
+  .plugin-library:has(.library-filters) {
+    container: library / size;
+    height: 300px;
+  }
+  .plugin-library:has(.library-filters) > .plugin-heading { display: none; }
+  .plugin-library .library-filters { margin: 0 0 6px; }
+  .quick-tools { margin-top: 0; }
+  /* When the keyboard is open keep one row of plugins within reach. */
+  @container library (height < 195px) {
+    .plugin-library .plugin-grid { scroll-snap-type: y mandatory; }
+    .plugin-library .library-filters, .quick-tools { margin-bottom: 4px; }
+    .quick-tools:has(.post-default) { grid-template-columns: minmax(0, 1fr) 37% auto; gap: 4px; }
+    .quick-tools .post-default {
+      grid-area: 1 / 2;
+      align-self: center;
+      gap: 4px;
+      font-size: 12px;
+      line-height: 1.15;
+    }
+    .plugin-grid .plugin-card { min-height: 52px; padding: 4px; gap: 2px; justify-content: center; }
+    .plugin-grid .plugin-card span { display: none; }
+  }
+  .plugin-library:has(.template-sample) {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    background: transparent;
+    border: 0;
+  }
+  .plugin-library .plugin-heading { flex: none; }
+  .plugin-library .template-sample {
+    order: -1;
+    flex: none;
+    max-height: min(420px, calc(var(--screen-height) * .34));
+    overflow: auto;
+    margin: 0 6px 8px;
+    border: 1px solid #434464;
+    border-radius: 12px;
+    background: #181820;
+  }
+  .plugin-library:has(.template-sample) .plugin-heading {
+    background: #161618;
+    padding: 10px 12px 0;
+    border-radius: 16px 16px 0 0;
+  }
+  .plugin-library .template-options {
+    background: #161618;
+    padding: 0 12px max(12px, env(safe-area-inset-bottom));
+    flex: none;
+  }
+  @container composing (height < 540px) {
+    .plugin-library .template-sample { margin-bottom: 2px; padding: 3px 8px; }
+    .plugin-library:has(.template-sample) .plugin-heading { padding-top: 2px; }
+    .plugin-library .template-options { padding-bottom: 4px; }
+    .plugin-library .template-options:has(.uniform:nth-child(2) input[type=color]) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      column-gap: 10px;
+    }
+    .plugin-library .template-options > :nth-child(n+3) { grid-column: 1 / -1; }
+    .plugin-library .uniform:has(input[type=text], input[type=number]) { display: flex; margin: 4px 0; }
+    .plugin-library .uniform input:is([type=text],[type=number]) {
+      flex: 1;
+      min-width: 0;
+      margin: 0;
+      padding: 6px;
+      font-size: 16px;
+    }
+    .plugin-library .template-actions { margin-top: 4px; }
+  }
+  .fmt-menu { max-width: calc(100vw - 16px); }
+  .fmt-menu .fmt-btn { min-width: 0; }
+}
+@media (max-width: 380px) {
+  .document-actions { gap: 4px; padding-inline: 6px; }
+  .document-actions .btn { padding-inline: 7px; }
+  .document-submit span { display: none; }
+  .document-submit svg { display: block; }
+  .preview-tab { padding-inline: 5px; font-size: 12px; }
 }

@@ -1,4 +1,5 @@
-import { emptySource, escapeText, serializeDocument } from "../document.js";
+import { t } from "../../shared/i18n.js";
+import { createDocument, emptySource, escapeText } from "../document.js";
 import { describeTemplate, insertionId, renderTemplate } from "../templates.js";
 import { sampleIssue, tabs } from "./SourceEditor.jsx";
 
@@ -8,17 +9,17 @@ function quickSource(plugin, text, markText) {
   const template = describeTemplate(plugin);
   const [field] = template.fields;
   if (template.fields.length !== 1 || field.type !== "String" || template.kind === "Modifier")
-    throw new Error("Плагин не поддерживает быстрый ввод");
+    throw new Error(t("This plugin does not support quick input"));
   return renderTemplate(template, { [field.name]: text }, { id: insertionId(emptySource), markText });
 }
 
 export function prepareQuickInput(plugin, text, range) {
   if (range) return quickDraft(plugin, text, range);
   const source = quickSource(plugin, text);
-  const content = serializeDocument(source);
+  const document = createDocument(source);
   const issue = sampleIssue(source);
   if (issue) throw new Error(`${tabs[issue.tab]} (${issue.line}, ${issue.column}) — ${issue.message}`);
-  return content;
+  return document;
 }
 
 // Mark only HTML text during expansion. Scoping can change offsets even
@@ -26,15 +27,9 @@ export function prepareQuickInput(plugin, text, range) {
 function quickDraft(plugin, text, range) {
   if (!plugin || !text) return { source: quickSource(plugin, text), range };
   const marker = crypto.randomUUID();
-  const source = quickSource(
-    plugin,
-    text,
-    (escaped) =>
-      escaped.slice(0, range.from) +
-      marker +
-      escaped.slice(range.from, range.to) +
-      marker +
-      escaped.slice(range.to),
+  const { from: start, to: end } = range;
+  const source = quickSource(plugin, text, (escaped) =>
+    escaped.slice(0, start) + marker + escaped.slice(start, end) + marker + escaped.slice(end),
   );
   const { html } = source;
   const from = html.indexOf(marker);

@@ -11,7 +11,7 @@ import {
   test,
 } from "./fixtures.js";
 
-const field = { name: "caption", type: "String", label: "Подпись", initial: "Начальное значение" };
+const field = { name: "caption", type: "String", label: "Label", initial: "Начальное значение" };
 const source = {
   kind: "Block",
   uniforms: [field],
@@ -77,13 +77,13 @@ test("quick input follows only compatible versions pinned by this user", async (
 
 async function settings(page) {
   await page.locator('header [data-page="profile"]').click();
-  await page.getByText("Настройки", { exact: true }).click();
-  return page.getByRole("combobox", { name: "Плагин по умолчанию" });
+  await page.getByText("Settings", { exact: true }).click();
+  return page.getByRole("combobox", { name: "Default plugin" });
 }
 
 async function saved(page) {
   await showChats(page);
-  await openChat(page, "Избранное");
+  await openChat(page, "Saved Messages");
 }
 
 test("profile selects a single string template for Enter, editing and reset", async ({ app, request }) => {
@@ -114,17 +114,20 @@ test("profile selects a single string template for Enter, editing and reset", as
   await expect(composer(page)).toBeEmpty();
 
   await composer(page).fill("Черновик");
-  await page.getByRole("button", { name: "Редактор кода" }).click();
+  await page.getByRole("button", { name: "Plugins" }).click();
   const code = page.locator(".cm-content");
+  await expect(code).toBeInViewport();
+  await expect(code).toBeEditable();
   await expect(code).toContainText("Черновик</b>");
   await page.getByRole("tab", { name: "CSS" }).click();
   await expect(code).toContainText("color: lime");
   await page.getByRole("tab", { name: "JavaScript" }).click();
   await expect(code).toContainText('title = "Черновик"');
-  await page.getByRole("button", { name: "Вернуться к тексту" }).click();
+  await page.getByRole("button", { name: "Plugins" }).click();
+  await page.getByRole("button", { name: "Return to text" }).click();
   await expect(composer(page)).toHaveText("Черновик");
 
-  await page.getByRole("button", { name: "К списку чатов" }).click();
+  await page.getByRole("button", { name: "Back to chats" }).click();
   await createDirectChat(page, await app.createAccount("peer"));
   await sendText(page, "Обычная переписка");
   await expect(messages(page).locator("iframe")).toHaveCount(0);
@@ -162,7 +165,7 @@ test("changes reach an open chat and invalid code never clears or publishes the 
   await expect(page.locator(".toast")).toContainText("JavaScript");
   await expect(composer(page)).toHaveText("Не терять");
   await expect(messages(page)).toHaveCount(0);
-  await page.getByRole("button", { name: "Редактор кода" }).click();
-  await expect(page.getByRole("button", { name: "Отправить" })).toBeDisabled();
+  await page.getByRole("button", { name: "Code editor" }).click();
+  await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
   await expect(page.locator(".document-composer [role=alert]")).toContainText("JavaScript");
 });

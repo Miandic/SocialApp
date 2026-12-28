@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -12,18 +13,20 @@ impl PostsRepo {
         pool: &PgPool,
         author_id: Uuid,
         content: &str,
+        document: Option<&Value>,
         media_urls: &[String],
     ) -> AppResult<PostRow> {
         let post = sqlx::query_as::<_, PostRow>(
             r#"
-            INSERT INTO posts (author_id, content, media_urls)
-            VALUES ($1, $2, $3)
+            INSERT INTO posts (author_id, content, media_urls, document)
+            VALUES ($1, $2, $3, $4)
             RETURNING *
             "#,
         )
         .bind(author_id)
         .bind(content)
         .bind(media_urls)
+        .bind(document)
         .fetch_one(pool)
         .await?;
         Ok(post)
@@ -139,7 +142,7 @@ impl PostsRepo {
         let posts = sqlx::query_as(
             r#"
             SELECT p.id, p.author_id, u.username, u.display_name, u.avatar_url,
-                p.content, COALESCE(p.media_urls, '{}') AS media_urls,
+                p.content, p.document, COALESCE(p.media_urls, '{}') AS media_urls,
                 p.like_count, p.repost_count, p.created_at,
                 EXISTS(SELECT 1 FROM post_likes WHERE post_id = p.id AND user_id = $1) AS is_liked
             FROM posts p JOIN users u ON u.id = p.author_id

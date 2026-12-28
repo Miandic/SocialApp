@@ -1,3 +1,4 @@
+import { t } from "../shared/i18n.js";
 export const starterFields = [
   { type: "String", name: "text", label: "Текст", initial: "" },
   { type: "Color", name: "color", label: "Цвет", initial: "#a5b4fc" },
@@ -32,8 +33,8 @@ export const starterFields = [
 ];
 
 export const serviceTokens = [
-  { name: "id", label: "Идентификатор вставки" },
-  { name: "selection", label: "Выделенный фрагмент", htmlOnly: true },
+  { name: "id", label: "Insertion ID" },
+  { name: "selection", label: "Selected fragment", htmlOnly: true },
 ];
 
 export const uniformTypes = ["String", "Color", "Float", "Integer", "Boolean", "Enum"];
@@ -78,10 +79,10 @@ export function readFields({ html, css, js, uniforms, defaults = {} }) {
 
 export function nameError(name, fields, index) {
   if (typeof name !== "string" || !/^[a-zA-Z_]\w*$/.test(name))
-    return "Имя должно начинаться с латинской буквы или _ и может содержать цифры.";
-  if (serviceTokens.some((token) => token.name === name)) return "Имя «" + name + "» зарезервировано.";
+    return t("Names must start with a Latin letter or _ and may contain digits.");
+  if (serviceTokens.some((token) => token.name === name)) return t("The name “{name}” is reserved.", { name });
   if (fields.some((field, i) => i !== index && field.name === name))
-    return "Имя «" + name + "» уже используется.";
+    return t("The name “{name}” is already in use.", { name });
   return null;
 }
 
@@ -118,8 +119,8 @@ export function fieldError(field, index, fields) {
   const { type, name, label, initial, control, min, max, step, options } = field;
   const error = nameError(name, fields, index);
   if (error) return error;
-  if (!filled(label)) return "Укажите подпись поля.";
-  if (!uniformTypes.includes(type)) return "Неизвестный тип параметра.";
+  if (!filled(label)) return t("Enter a field label.");
+  if (!uniformTypes.includes(type)) return t("Unknown parameter type.");
   if (isNumeric(type) && control !== "number") {
     if (
       control !== "range" ||
@@ -127,22 +128,22 @@ export function fieldError(field, index, fields) {
       min >= max ||
       step <= 0
     )
-      return "Укажите минимум меньше максимума и положительный шаг.";
+      return t("Set a minimum below the maximum and a positive step.");
   }
   if (type === "Enum") {
     if (!options.length || options.some((o) => !filled(o?.label) || !filled(o?.value)))
-      return "Заполните названия и значения вариантов.";
+      return t("Enter option names and values.");
     if (new Set(options.map((o) => o.value)).size !== options.length)
-      return "Значения вариантов должны быть уникальны.";
+      return t("Option values must be unique.");
   }
-  return validValue(field, initial) ? null : "Проверьте значение по умолчанию.";
+  return validValue(field, initial) ? null : t("Check the default value.");
 }
 
 export function schemaError(fields) {
-  if (fields.length > maxUniforms) return "Допустимо не более " + maxUniforms + " параметров.";
+  if (fields.length > maxUniforms) return t("At most {max} parameters are allowed.", { max: maxUniforms });
   for (const [index, field] of fields.entries()) {
     const error = fieldError(field, index, fields);
-    if (error) return "Параметр " + (index + 1) + ". " + error;
+    if (error) return t("Parameter {number}. {error}", { number: index + 1, error });
   }
   return null;
 }
@@ -161,7 +162,7 @@ export function referenceIssue(source, fields) {
         column: match.index - before.lastIndexOf("\n"),
         length: match[0].length,
         message:
-          name === "selection" ? "{{selection}} доступен только в HTML." : "Не объявлен параметр " + match[0],
+          name === "selection" ? t("{token} is only available in HTML.", { token: match[0] }) : t("Undeclared parameter {token}", { token: match[0] }),
       };
     }
   }

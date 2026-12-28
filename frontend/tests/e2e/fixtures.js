@@ -89,7 +89,7 @@ export async function pluginApi(request, account) {
 export async function showChats(page) {
   await page.locator('header [data-page="chats"]').click();
   await expect(page.locator("#chat-list")).toBeVisible();
-  await expect(page.locator("#chat-list")).not.toHaveText("Loading...");
+  await expect(page.locator("#chat-list")).not.toHaveText("Loading chats…");
 }
 
 export function chatItem(page, name) {

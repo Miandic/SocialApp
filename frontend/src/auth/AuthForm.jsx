@@ -1,3 +1,4 @@
+import { t } from "../shared/i18n.js";
 import { auth } from "../api.js";
 import { useTask } from "../shared/hooks.js";
 
@@ -39,34 +40,34 @@ export default function AuthForm({ mode, navigate, signedIn }) {
         const result = await auth[mode](input);
         if (form.isConnected) signedIn(result);
       },
-      register ? "Registration failed. Try again." : "Login failed. Try again.",
+      register ? t("Registration failed. Try again.") : t("Login failed. Try again."),
     );
   }
 
   return (
     <div className="auth-container">
-      <h1>{register ? "Register" : "Login"}</h1>
+      <h1>{register ? t("Register") : t("Login")}</h1>
       <form id={mode + "-form"} onSubmit={submit}>
         {fields[mode].map(([suffix, name, label, props]) => {
           const id = mode + "-" + suffix;
           return (
             <div key={id} className="form-group">
-              <label htmlFor={id}>{label}</label>
+              <label htmlFor={id}>{t(label)}</label>
               <input id={id} name={name} required {...props} />
             </div>
           );
         })}
         <div className="error-msg" id={mode + "-error"} role="alert">
-          {error}
+          {t(error)}
         </div>
         <button className="btn auth-submit" aria-disabled={busy} type="submit">
-          {register ? "Register" : "Login"}
+          {register ? t("Register") : t("Login")}
         </button>
       </form>
       <div className="auth-switch">
-        {register ? "Have an account? " : "No account? "}
+        {register ? t("Have an account?") : t("No account?")}{" "}
         <button className="view-control" id={"go-" + next} type="button" onClick={() => navigate(next)}>
-          {register ? "Login" : "Register"}
+          {register ? t("Login") : t("Register")}
         </button>
       </div>
     </div>

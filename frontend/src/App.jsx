@@ -1,6 +1,7 @@
 import { Activity, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { auth, notifications } from "./api.js";
 import { Session } from "./shared/hooks.js";
+import { t, useLanguage } from "./shared/i18n.js";
 import AuthForm from "./auth/AuthForm.jsx";
 import { Feed, PostPage } from "./social/Posts.jsx";
 import { Profile, EditProfile, FollowList } from "./social/Profile.jsx";
@@ -11,6 +12,11 @@ import EditorBoundary from "./plugins/editor/EditorBoundary.jsx";
 import { clearLink, profileUrl, readLink } from "./shared/links.js";
 import { useConnection } from "./chat/useConnection.js";
 import DeviceBanners from "./devices/DeviceBanners.jsx";
+import { useEditorBack } from "./composer/viewport.js";
+
+function canLeaveSticker(guard) {
+  return !guard.current?.() || window.confirm(t("Leave without saving? You will lose your sticker changes."));
+}
 
 const pages = {
   feed: Feed,
@@ -48,7 +54,7 @@ function Header({ page, navigate, logout, count }) {
         Diffract
       </button>
       <GlobalSearch />
-      <nav className="nav-links" aria-label="Main">
+      <nav className="nav-links" aria-label={t("Main")}>
         {Object.entries(tabs).map(([key, title]) => (
           <button
             key={key}
@@ -58,7 +64,7 @@ function Header({ page, navigate, logout, count }) {
             aria-current={(parentTab[page] ?? page) === key ? "page" : undefined}
             onClick={() => navigate(key)}
           >
-            {title}
+            {t(title)}
             {key === "notifications" && (
               <span
                 id="notif-badge"
@@ -70,8 +76,11 @@ function Header({ page, navigate, logout, count }) {
             )}
           </button>
         ))}
-        <button className="view-control" id="logout-btn" type="button" onClick={logout}>
-          Logout
+        <button className="view-control" id="logout-btn" type="button" onClick={logout} aria-label={t("Logout")} title={t("Logout")}>
+          <span>{t("Logout")}</span>
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M10 4H4v16h6M10 12h11m-5-5 5 5-5 5" />
+          </svg>
         </button>
       </nav>
     </header>
@@ -96,6 +105,7 @@ function Toast({ message, dismiss }) {
 }
 
 function Workspace({ user, route, navigate, logout, children }) {
+  const [drafts] = useState(() => new Map());
   const [count, setCount] = useState(0);
   const [notice, setNotice] = useState(null);
   const toast = useCallback((text) => setNotice({ text, id: Date.now() }), []);
@@ -115,7 +125,7 @@ function Workspace({ user, route, navigate, logout, children }) {
   }, [refreshBadge, route]);
 
   return (
-    <Session.Provider value={{ user, navigate, toast, chat, refreshBadge }}>
+    <Session.Provider value={{ user, navigate, toast, chat, drafts, refreshBadge }}>
       <Header page={route.parent?.page ?? route.page} {...{ navigate, logout, count }} />
       {children}
       <DeviceBanners />
@@ -125,12 +135,15 @@ function Workspace({ user, route, navigate, logout, children }) {
 }
 
 export default function App() {
+  useLanguage();
   const [user, setUser] = useState(null);
   const [restoring, setRestoring] = useState(auth.isLoggedIn);
   const [route, setRoute] = useState({ page: "login", key: 0 });
   const main = useRef(null);
+  const stickerGuard = useRef(null);
 
   const navigate = useCallback((page, params = {}) => {
+    if (page !== "login" && !canLeaveSticker(stickerGuard)) return;
     if (page === "profile") {
       params = { ...params, username: params.username || user.username };
       const url = profileUrl(params.username);
@@ -167,7 +180,11 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return;
-    function syncLink() {
+    function syncLink(event) {
+      if (!canLeaveSticker(stickerGuard)) {
+        history.replaceState({ composer: true }, "", event.oldURL);
+        return;
+      }
       const link = readLink();
       setRoute((previous) => routeFromLink(previous, link));
     }
@@ -192,7 +209,7 @@ export default function App() {
   }, [restoring, reset, enter]);
 
   useEffect(() => {
-    if (route.key) main.current?.focus();
+    if (route.key && !main.current?.contains(document.activeElement)) main.current?.focus();
   }, [route]);
 
   function signedIn({ user, access_token, refresh_token }) {
@@ -201,6 +218,7 @@ export default function App() {
   }
 
   async function logout() {
+    if (!canLeaveSticker(stickerGuard)) return;
     clearLink();
     try {
       await auth.logout();
@@ -210,14 +228,18 @@ export default function App() {
     reset();
   }
 
-  function closePlugin() {
+  function closePlugin(saved = false) {
+    if (saved !== true && !canLeaveSticker(stickerGuard)) return true;
     if (route.parent.page === "profile") {
       history.replaceState(null, "", profileUrl(route.parent.params.username));
     } else {
       clearLink();
     }
     setRoute((current) => (current === route ? route.parent : current));
+    return false;
   }
+
+  useEditorBack(closePlugin, route.page === "plugin" && route.params.source ? "always" : null);
 
   // Keep the original conversation, post draft or profile tab when returning.
   const base = route.parent ?? route;
@@ -234,6 +256,7 @@ export default function App() {
               key={route.key}
               loadEditor={pluginPage}
               cancel={closePlugin}
+              stickerGuard={stickerGuard}
               {...route.params}
             />
           )}

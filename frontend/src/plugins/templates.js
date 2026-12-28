@@ -1,3 +1,4 @@
+import { t } from "../shared/i18n.js";
 import { expand } from "./expand.js";
 import { scopeInsertion } from "./scope/insertion.js";
 import { readFields, referenceIssue, schemaError, validValue } from "./uniforms.js";
@@ -21,14 +22,14 @@ export function renderTemplate(template, values, { id, selection = "", markText 
   const issue = referenceIssue(template, template.fields);
   if (issue) throw new Error(issue.message);
   const missing = template.fields.find((field) => !validValue(field, values[field.name]));
-  if (missing) throw new Error("Проверьте поле «" + missing.label + "»");
+  if (missing) throw new Error(t("Check the “{label}” field", { label: missing.label }));
   return scopeInsertion(expand(template, values, { id, selection, markText }), id);
 }
 
 export function applyTemplate(source, range, template, values, id = insertionId(source)) {
   const { from, to } = range;
   const selected = source.html.slice(from, to);
-  if (template.kind === "Modifier" && !selected.trim()) throw new Error("Выделите фрагмент на вкладке HTML");
+  if (template.kind === "Modifier" && !selected.trim()) throw new Error(t("Select a fragment in the HTML tab"));
   // A modifier owns its wrapper, never the existing nodes inside the selection.
   const slot = selected ? crypto.randomUUID() : "";
   const insert = renderTemplate(template, values, { id, selection: slot });

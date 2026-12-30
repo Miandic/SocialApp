@@ -10,7 +10,7 @@ async function loadNotifications(deviceId, keys) {
   return Promise.all(items.map(async ({ message, ...item }) => {
     if (item.notification_type !== "message" || !message) return item;
     const { content, message_type } = await decodeMessage(message, keys);
-    return { ...item, preview: previewText(content, message_type) };
+    return { ...item, preview: previewText(content, message_type, message.chat_id) };
   }));
 }
 

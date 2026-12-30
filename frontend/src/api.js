@@ -2,7 +2,33 @@
 
 const BASE = "/api";
 let refreshing = null;
-let session = 0;
+let session = new AbortController();
+// A refreshed bearer token belongs to the same login. An explicit sign-in in
+// another tab must never give an old draft a different publisher.
+const loginKey = "diffract:login";
+let loginId;
+
+function staleLogin() {
+  return loginId !== undefined && loginId !== localStorage.getItem(loginKey);
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", event => {
+    if ((!event.key || event.key === loginKey) && staleLogin()) session.abort();
+  });
+}
+
+function assertLogin() {
+  if (staleLogin()) {
+    session.abort();
+    throw new Error("Account changed. Reload this tab.");
+  }
+}
+
+function resetSession() {
+  session.abort();
+  session = new AbortController();
+}
 
 function getToken() {
   return localStorage.getItem("access_token");
@@ -14,24 +40,30 @@ function writeTokens(access, refresh) {
 }
 
 function clearTokens() {
-  session++;
+  resetSession();
+  const current = loginId;
+  loginId = undefined;
+  if (current !== undefined && current !== localStorage.getItem(loginKey)) return;
+  localStorage.removeItem(loginKey);
   localStorage.removeItem("access_token");
   localStorage.removeItem("refresh_token");
 }
 
-async function request(method, path, body = null, signal) {
+async function request(method, path, body = null, signal, expectedBytes) {
   const started = session;
-  const multipart = body instanceof FormData;
-  const payload = multipart || body === null ? body : JSON.stringify(body);
+  const raw = body instanceof FormData || body instanceof Blob;
+  const payload = raw || body === null ? body : JSON.stringify(body);
 
   function send(token) {
-    const headers = multipart ? {} : { "Content-Type": "application/json" };
+    assertLogin();
+    const headers = raw ? {} : { "Content-Type": "application/json" };
     if (token) headers.Authorization = "Bearer " + token;
     return fetch(BASE + path, { method, headers, body: payload, signal });
   }
 
   function checkSession() {
     if (started !== session) throw new DOMException("Session changed", "AbortError");
+    assertLogin();
   }
 
   const token = getToken();
@@ -49,12 +81,26 @@ async function request(method, path, body = null, signal) {
     response = await send(getToken());
   }
 
+  if (response.ok && expectedBytes !== undefined) {
+    const length = response.headers.get("content-length");
+    if (length === null || Number(length) !== expectedBytes) {
+      await response.body?.cancel();
+      throw new Error("Invalid media resource");
+    }
+    const blob = await response.blob();
+    checkSession();
+    return blob;
+  }
   // Device approval, revocation and history sync can return empty 201/204 responses.
   const text = await response.text();
   checkSession();
   const data =
     text && response.headers.get("content-type")?.includes("application/json") ? JSON.parse(text) : null;
-  if (!response.ok) throw new Error(data?.message || response.statusText || "Request failed");
+  if (!response.ok) {
+    const error = new Error(data?.message || response.statusText || "Request failed");
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 
@@ -97,15 +143,24 @@ export const auth = {
       refresh_token: localStorage.getItem("refresh_token") || "",
     });
   },
-  me: () => request("GET", "/auth/me"),
+  me: () => {
+    loginId = localStorage.getItem(loginKey);
+    return request("GET", "/auth/me");
+  },
   /** Verify the current user's password server-side.
    *  Resolves on success; throws on wrong password or network error. */
   verifyPassword: (password) => request("POST", "/auth/verify-password", { password }),
   setTokens(access, refresh) {
-    session++;
+    resetSession();
+    loginId = crypto.randomUUID();
+    localStorage.setItem(loginKey, loginId);
     writeTokens(access, refresh);
   },
   clearTokens,
+  sessionSignal: () => {
+    assertLogin();
+    return session.signal;
+  },
   getToken,
   isLoggedIn: () => !!getToken(),
 };
@@ -196,6 +251,7 @@ export const messenger = {
 
   connectWs: (deviceId) => {
     const token = getToken();
+    assertLogin();
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const query = new URLSearchParams({ token });
     if (deviceId) query.set("device_id", deviceId);
@@ -205,7 +261,14 @@ export const messenger = {
 };
 
 // ─── Media ───
+const scope = chatId => chatId ? "?chat_id=" + encodeURIComponent(chatId) : "";
+
 export const media = {
+  store: (bytes, chatId, signal) => request("POST", "/media/resources" + scope(chatId), bytes, signal),
+  read: (id, chatId, signal, preview, expectedBytes) =>
+    request("GET", "/media/resources/" + encodeURIComponent(id) + (preview ? "?preview=true" : scope(chatId)), null, signal, expectedBytes),
+  reuse: (id, chatId, signal) =>
+    request("POST", "/media/resources/" + encodeURIComponent(id) + "/reuse" + scope(chatId), null, signal),
   upload(files, { download = false } = {}) {
     const form = new FormData();
     for (const file of files) form.append("files", file);

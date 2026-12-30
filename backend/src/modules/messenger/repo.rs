@@ -3,6 +3,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::errors::AppResult;
+use crate::modules::media::links;
 
 use super::models::*;
 
@@ -165,6 +166,7 @@ impl MessengerRepo {
         encrypted_content: &str,
         nonce: &str,
         message_type: &str,
+        media_ids: &[Uuid],
     ) -> AppResult<MessageRow> {
         let mut tx = pool.begin().await?;
         let message = sqlx::query_as::<_, MessageRow>(
@@ -181,6 +183,7 @@ impl MessengerRepo {
         .bind(message_type)
         .fetch_one(&mut *tx)
         .await?;
+        links::message(&mut tx, sender_id, message.id, chat_id, media_ids).await?;
         Self::notify_recipient(&mut tx, &message).await?;
         tx.commit().await?;
         Ok(message)
@@ -196,6 +199,7 @@ impl MessengerRepo {
         sender_device_id: Uuid,
         message_type: &str,
         device_ciphertexts: &[DeviceCiphertext],
+        media_ids: &[Uuid],
     ) -> AppResult<MessageRow> {
         let mut tx = pool.begin().await?;
 
@@ -229,6 +233,7 @@ impl MessengerRepo {
             .await?;
         }
 
+        links::message(&mut tx, sender_id, msg.id, chat_id, media_ids).await?;
         Self::notify_recipient(&mut tx, &msg).await?;
         tx.commit().await?;
         Ok(msg)

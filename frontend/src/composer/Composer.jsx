@@ -111,7 +111,7 @@ function MessageForm({ send, onTyping, serializeText, post, disabled, slot, draf
     }
   }
 
-  async function openSource() {
+  async function openSource(pickedFiles) {
     if (locked) return;
     const field = editor.current;
     const text = plainText(field);
@@ -119,7 +119,7 @@ function MessageForm({ send, onTyping, serializeText, post, disabled, slot, draf
     try {
       const range = textRange(field, text);
       const prepared = await prepare(text, range);
-      if (field.isConnected) setDraft({ ...prepared, fromText: true });
+      if (field.isConnected) setDraft({ ...prepared, fromText: true, pickedFiles });
     } catch (error) {
       toast(error.message || t("Couldn’t prepare the draft"));
     } finally {
@@ -187,7 +187,19 @@ function MessageForm({ send, onTyping, serializeText, post, disabled, slot, draf
           }}
           onPaste={(event) => {
             event.preventDefault();
+            if (prepare && event.clipboardData.files.length) {
+              openSource(Array.from(event.clipboardData.files));
+              return;
+            }
             document.execCommand("insertText", false, event.clipboardData.getData("text/plain"));
+          }}
+          onDragOver={event => {
+            if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+          }}
+          onDrop={event => {
+            if (!event.dataTransfer.files.length) return;
+            event.preventDefault();
+            if (prepare) openSource(Array.from(event.dataTransfer.files));
           }}
         />
         {!draft && <EmojiPicker onChoose={chooseEmoji} disabled={locked} />}
@@ -199,7 +211,7 @@ function MessageForm({ send, onTyping, serializeText, post, disabled, slot, draf
             title={t("Code editor")}
             disabled={locked}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={openSource}
+            onClick={() => openSource()}
           >
             &lt;/&gt;
           </button>

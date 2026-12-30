@@ -3,6 +3,7 @@ import { memo, useId, useLayoutEffect, useState } from "react";
 import { EmojiPanel } from "../../composer/EmojiPicker.jsx";
 import PersonalTemplates from "./PersonalTemplates.jsx";
 import TemplateSettings from "./TemplateSettings.jsx";
+import MediaPlugins from "./MediaPlugins.jsx";
 
 function Insertion({ editor, template, apply, back }) {
   const [snapshot, setSnapshot] = useState(() => editor.current.snapshot());
@@ -66,7 +67,7 @@ const LibraryTabs = memo(function LibraryTabs({ editor, select, browse, tab, sel
   );
 });
 
-export default function Library({ editor, template, select, browse, apply, disabled, tab, selectTab }) {
+export default function Library({ editor, template, select, browse, apply, disabled, tab, selectTab, picked }) {
   return (
     <aside key={template ? "settings" : "list"} className="plugin-library"
       aria-label={template?.name || t("Emoji and plugins")} inert={disabled}>
@@ -75,6 +76,8 @@ export default function Library({ editor, template, select, browse, apply, disab
           <div className="plugin-heading"><h3>{template.name}</h3></div>
           <Insertion editor={editor} template={template} apply={apply} back={() => select(null)} />
         </>
+      ) : picked ? (
+        <MediaPlugins key={picked.id} files={picked.files} select={select} cancel={() => select(null)} />
       ) : (
         <LibraryTabs editor={editor} select={select} browse={browse} tab={tab} selectTab={selectTab} />
       )}

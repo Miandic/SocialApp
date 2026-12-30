@@ -3,10 +3,11 @@ import { useLayoutEffect, useSyncExternalStore } from "react";
 import chat from "./chat.ru.js";
 import editor from "./editor.ru.js";
 import social from "./social.ru.js";
+import media from "./media.ru.js";
 
 const storageKey = "diffract:language";
 const listeners = new Set();
-const ru = { ...social, ...chat, ...editor };
+const ru = { ...social, ...chat, ...editor, ...media };
 
 function preference() {
   try {

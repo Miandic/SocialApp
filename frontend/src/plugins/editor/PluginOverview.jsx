@@ -1,6 +1,7 @@
 import { t, locale } from "../../shared/i18n.js";
 import { useCallback, useMemo, useState } from "react";
 import { plugins } from "../../api.js";
+import { mediaToken, readAssets } from "../media/resources.js";
 import { useResource, useSession, useTask } from "../../shared/hooks.js";
 import { pluginUrl } from "../../shared/links.js";
 import { useLibraryResource } from "./library.js";
@@ -43,7 +44,10 @@ function VersionSource({ id, version, pinned, reload }) {
         {source.resources.length > 0 && (
           <details>
             <summary>{t("Resources")}</summary>
-            <pre>{source.resources.join("\n")}</pre>
+            <pre>{[
+              ...source.resources.filter(value => !value.startsWith("media:")),
+              ...readAssets(source.resources).map(item => item.name + " · " + mediaToken(item)),
+            ].join("\n")}</pre>
           </details>
         )}
       </div>

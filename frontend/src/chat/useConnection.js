@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { initializeDevice } from "../devices/device.js";
 import { createAccountCrypto } from "../crypto.js";
 import { connect } from "./connection.js";
+import { auth } from "../api.js";
 
 export function useConnection(userId, toast) {
   const keys = useMemo(() => createAccountCrypto(userId), [userId]);
@@ -15,7 +16,7 @@ export function useConnection(userId, toast) {
 
   useEffect(() => {
     const controller = new AbortController();
-    const { signal } = controller;
+    const signal = AbortSignal.any([controller.signal, auth.sessionSignal()]);
     setError(null);
     setClient(null);
     setBanner(null);

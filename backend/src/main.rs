@@ -57,6 +57,9 @@ async fn main() {
         hub,
     };
 
+    modules::media::resources::start(state.clone()).await
+        .expect("Failed to initialize private media bucket");
+
     // Build router
     let app = Router::new()
         .route("/api/health", get(|| async { StatusCode::NO_CONTENT }))

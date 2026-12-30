@@ -23,6 +23,9 @@ export default function DocumentComposer({
   const [tab, setTab] = useState(() => recovery.current?.tab ?? "html");
   const library = useLibraryPanel(user.id, drafts);
   const [template, setTemplate] = useState(null);
+  const [picked, setPicked] = useState(() => draft.pickedFiles?.length ? { files: draft.pickedFiles } : null);
+  const choosingFiles = !!picked || !!template?.prefill;
+  const panelOpen = choosingFiles || library.open;
   const [browse] = useState(() => libraryPositions.get(drafts) ?? { section: "mine", offsets: {} });
   useLayoutEffect(() => {
     libraryPositions.set(drafts, browse);
@@ -35,7 +38,7 @@ export default function DocumentComposer({
   const discard = !!confirmation;
   const [canRestore, setCanRestore] = useState(false);
   const { checked, issue, setRuntime, documentToSend } = useDraftCheck(editor, preview);
-  const canSend = !disabled && !sending && !discard && !!checked && !checked.issue;
+  const canSend = !disabled && !sending && !discard && !choosingFiles && !!checked && !checked.issue;
 
   function hasChanges() {
     const { source } = editor.current.snapshot();
@@ -57,12 +60,32 @@ export default function DocumentComposer({
       cancelAnimationFrame(frame);
       window.visualViewport?.removeEventListener("resize", reveal);
     };
-  }, [expanded, preview, library.open, discard, sending]);
+  }, [expanded, preview, panelOpen, discard, sending]);
 
   useEditorBack(close);
 
-  function showCode() {
+  function pick(event, files) {
+    if (!files.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (sending || discard) return;
+    editor.current.dismissHints();
     setTemplate(null);
+    setPreview(false);
+    draft.pickedFiles = Array.from(files);
+    setPicked({ files: draft.pickedFiles, id: crypto.randomUUID() });
+  }
+
+  function select(next) {
+    if (picked) {
+      delete draft.pickedFiles;
+      setPicked(null);
+    }
+    setTemplate(next);
+  }
+
+  function showCode() {
+    select(null);
     library.hide();
     setPreview(false);
   }
@@ -70,7 +93,7 @@ export default function DocumentComposer({
   function togglePreview() {
     if (preview) return showCode();
     editor.current.dismissHints();
-    setTemplate(null);
+    select(null);
     library.hide();
     setPreview(true);
   }
@@ -112,8 +135,8 @@ export default function DocumentComposer({
       return true;
     }
     if (editor.current.dismissHints()) return true;
-    if (template) {
-      setTemplate(null);
+    if (template || picked) {
+      select(null);
       return true;
     }
     if (library.open) {
@@ -183,7 +206,8 @@ export default function DocumentComposer({
             aria-label={t("Clear all")}
             title={t("Clear all")}
             onClick={() => {
-              if (Object.values(editor.current.snapshot().source).some(Boolean)) confirm("clear");
+              const { source } = editor.current.snapshot();
+              if (Object.keys(tabs).some((key) => source[key])) confirm("clear");
             }}
             disabled={sending || discard}
           >
@@ -237,10 +261,11 @@ export default function DocumentComposer({
             className="plugin-toggle"
             aria-label={t("Plugins")}
             title={t("Emoji and plugins")}
-            aria-expanded={library.open}
+            aria-expanded={panelOpen}
             disabled={sending || discard}
             onClick={() => {
               editor.current.dismissHints();
+              if (choosingFiles) return showCode();
               setTemplate(null);
               setPreview(false);
               library.toggle();
@@ -259,7 +284,16 @@ export default function DocumentComposer({
             {t("Undo clear")}
           </button>
         )}
-        <div className="document-code" inert={sending || discard}>
+        <div className="document-code" inert={sending || discard}
+          onPasteCapture={(event) => pick(event, event.clipboardData.files)}
+          onDragOverCapture={(event) => {
+            if (event.dataTransfer.types.includes("Files")) {
+              event.preventDefault();
+              event.stopPropagation();
+              event.dataTransfer.dropEffect = "copy";
+            }
+          }}
+          onDropCapture={(event) => pick(event, event.dataTransfer.files)}>
           <SourceEditor
             ref={editor}
             draft={draft}
@@ -277,7 +311,7 @@ export default function DocumentComposer({
           )}
         </div>
       </section>
-      {library.open && (
+      {panelOpen && (
         <Library
           tab={library.tab}
           selectTab={library.selectTab}
@@ -285,7 +319,8 @@ export default function DocumentComposer({
           editor={editor}
           browse={browse}
           template={template}
-          select={setTemplate}
+          picked={picked}
+          select={select}
           apply={apply}
         />
       )}

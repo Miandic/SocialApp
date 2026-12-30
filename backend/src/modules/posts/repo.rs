@@ -4,6 +4,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::errors::{AppError, AppResult};
+use crate::modules::media::links;
 use super::models::{PostResponse, PostRow};
 
 pub struct PostsRepo;
@@ -15,7 +16,9 @@ impl PostsRepo {
         content: &str,
         document: Option<&Value>,
         media_urls: &[String],
+        media: &links::Media,
     ) -> AppResult<PostRow> {
+        let mut tx = pool.begin().await?;
         let post = sqlx::query_as::<_, PostRow>(
             r#"
             INSERT INTO posts (author_id, content, media_urls, document)
@@ -27,8 +30,10 @@ impl PostsRepo {
         .bind(content)
         .bind(media_urls)
         .bind(document)
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await?;
+        links::attach(&mut tx, author_id, links::Owner::Post(post.id), media).await?;
+        tx.commit().await?;
         Ok(post)
     }
 

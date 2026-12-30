@@ -172,7 +172,12 @@ export default function PersonalTemplates({ choose, select, browse }) {
           <button
             type="button"
             className="plugin-card plugin-create"
-            onClick={() => edit(section === "mine" ? { source: choose().source } : { lookup: true })}
+            onClick={() => {
+              if (section !== "mine") return edit({ lookup: true });
+              // Creating a plugin copies code only. Sender files stay with the message.
+              const { html, css, js } = choose().source;
+              edit({ source: { html, css, js } });
+            }}
           >
             <span aria-hidden="true">+</span>
             <strong>{section === "mine" ? t("Create sticker") : t("Add by ID")}</strong>

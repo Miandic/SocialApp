@@ -1,8 +1,11 @@
 import { scopeAttribute, scopeCSS, scopeSelector } from "../scope/css.js";
 import { localNames, owner } from "../scope/names.js";
 import { createFetch } from "./plugin-fetch.js";
+import { createMedia } from "./plugin-media.js";
 
 const fetch = createFetch(document.currentScript.hostPort);
+const { media, openLink } = createMedia(document.currentScript.media);
+const container = document.currentScript.container;
 
 // The runtime is bundled once into the sandbox. Nested runs occur when a user
 // saves a composed message as a new template and applies it again.
@@ -54,6 +57,9 @@ function run(key, execute, parent) {
   return execute(
     Object.freeze({
       fetch,
+      media,
+      container,
+      openLink,
       id: (name) => names.qualify(String(name)),
       className: (tokens) => names.attribute("class", String(tokens)),
       getElementById: (name) => document.getElementById(names.qualify(String(name))),
@@ -67,4 +73,4 @@ function run(key, execute, parent) {
   );
 }
 
-Object.defineProperty(globalThis, "plugin", { value: Object.freeze({ run, fetch }) });
+Object.defineProperty(globalThis, "plugin", { value: Object.freeze({ run, fetch, media, openLink, container }) });

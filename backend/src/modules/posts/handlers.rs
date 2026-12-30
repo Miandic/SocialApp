@@ -17,13 +17,14 @@ pub async fn create_post(
     user: AuthUser,
     Json(req): Json<CreatePostRequest>,
 ) -> AppResult<Json<PostResponse>> {
-    let content = req.validated_content()?;
+    let (content, media) = req.validated()?;
     let post = PostsRepo::create(
         &state.db,
         user.user_id,
         content,
         req.document.as_ref(),
         req.media_urls.as_deref().unwrap_or_default(),
+        &media,
     )
     .await?;
 

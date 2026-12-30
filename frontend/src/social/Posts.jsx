@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import { decodeHTML } from "entities";
 import { posts } from "../api.js";
 import Composer from "../composer/Composer.jsx";
-import { readDocument } from "../plugins/document.js";
+import { publishDocument, readDocument } from "../plugins/document.js";
 import PublishedDocument from "../plugins/runtime/PublishedDocument.jsx";
 import DocumentMenu from "../plugins/DocumentMenu.jsx";
 import Avatar from "../shared/Avatar.jsx";
@@ -25,7 +25,7 @@ function usePostDraft() {
 
 function PostComposer({ onPublish, composer }) {
   async function publish(body) {
-    await posts.create(body);
+    await posts.create(body.document ? { document: await publishDocument(body.document) } : body);
     onPublish();
   }
 

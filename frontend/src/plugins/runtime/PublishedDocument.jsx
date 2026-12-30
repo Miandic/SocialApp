@@ -5,16 +5,20 @@ import DocumentPreview from "./DocumentPreview.jsx";
 import useDocumentMenu from "./useDocumentMenu.js";
 import { observeDocument } from "./documentLifecycle.js";
 import IssueText from "../IssueText.jsx";
+import { useMediaGate } from "./MediaConsent.jsx";
 
 export default function PublishedDocument(props) {
-  const { html, css, js } = props.source;
-  return <PublishedInstance key={JSON.stringify([props.documentKey, html, css, js])} {...props} />;
+  const { html, css, js, media } = props.source;
+  const snapshot = [props.documentKey, html, css, js, media?.map(({ ref, id, size }) => [ref, id, size])];
+  return <PublishedInstance key={JSON.stringify(snapshot)} {...props} />;
 }
 
 function PublishedInstance({ source, title, autoRun = true, actionsRef, documentKey, onMenu, stopped }) {
   const root = useRef(null);
   const registration = useRef(null);
   const activity = useRef(null);
+  const approvedMedia = useRef(null);
+  const mediaGate = useMediaGate(source);
   const [status, setStatus] = useState("hidden");
   const [height, setHeight] = useState(46);
   const [error, setError] = useState(null);
@@ -22,11 +26,12 @@ function PublishedInstance({ source, title, autoRun = true, actionsRef, document
   const [override, setOverride] = useState(() => stopped?.has(documentKey) ? false : null);
   const [hasHandlers, setHasHandlers] = useState(false);
   const interactive = !!source.js.trim() || hasHandlers;
-  const enabled = interactive && (override ?? autoRun);
+  const enabled = !mediaGate && interactive && (override ?? autoRun);
 
   useLayoutEffect(() => {
     const element = root.current;
     const handle = observeDocument(element, next => {
+      if (next === "hidden") approvedMedia.current = null;
       if (next === "hidden" && element.offsetHeight) setHeight(element.offsetHeight);
       setStatus(next);
     });
@@ -73,11 +78,11 @@ function PublishedInstance({ source, title, autoRun = true, actionsRef, document
   );
   return (
     <div ref={root} style={{ minHeight: status === "hidden" ? height : 36 }}>
-      {running || error ? (
-        <DocumentFrame key={attempt} documentKey={documentKey} source={source} title={t(title)}
+      {status !== "hidden" && mediaGate ? mediaGate : running || error ? (
+        <DocumentFrame key={attempt} documentKey={documentKey} source={source} title={t(title)} approvedMedia={approvedMedia}
           onError={fail} fallback={fallback} onMenu={onMenu} activityRef={activity} />
       ) : status === "hidden" ? source.preview : (
-        <DocumentPreview source={source} title={t(title)} onMenu={onMenu}
+        <DocumentPreview source={source} title={t(title)} onMenu={onMenu} approvedMedia={approvedMedia}
           onRun={interactive ? run : null} waiting={status === "waiting"} onHandlers={() => setHasHandlers(true)} />
       )}
     </div>

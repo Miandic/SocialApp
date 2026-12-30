@@ -9,6 +9,8 @@ import {
   test,
 } from "./fixtures.js";
 import { applyTemplate, describeTemplate } from "../../src/plugins/templates.js";
+import { isMedia } from "../../src/plugins/uniforms.js";
+import { localMedia } from "../../src/plugins/media/resources.js";
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const code = (page) => page.locator(".cm-content");
@@ -37,7 +39,7 @@ test("new libraries share stable public versions, with independent pins and no p
   const other = await pluginApi(request, await app.createAccount("pins"));
   const library = await user("GET");
   const standard = library.find((item) => item.is_default);
-  expect(library).toHaveLength(17);
+  expect(library).toHaveLength(22);
   expect(library.filter((item) => item.is_default)).toHaveLength(1);
   expect(standard).toMatchObject({
     name: "Стандартный текст",
@@ -57,7 +59,11 @@ test("new libraries share stable public versions, with independent pins and no p
     const source = await user("GET", "/" + item.id + "/versions/" + item.version_id);
     const template = describeTemplate(source);
     const values = Object.fromEntries(
-      template.fields.map((field) => [field.name, field.type === "String" ? sample : field.initial]),
+      template.fields.map(field => {
+        if (!isMedia(field.type)) return [field.name, field.type === "String" ? sample : field.initial];
+        const type = { Image: "image/png", Audio: "audio/mpeg", Video: "video/mp4", File: "text/plain" }[field.type];
+        return [field.name, [localMedia(new File([sample], "sample", { type }))]];
+      }),
     );
     const html = source.kind === "Modifier" ? sample : "";
     const insertion = applyTemplate(
@@ -83,8 +89,8 @@ test("new libraries share stable public versions, with independent pins and no p
   await user("DELETE", "/" + standard.id + "/library");
   expect(await user("GET", "/default")).toBeNull();
   const fresh = await pluginApi(request, account);
-  expect(await fresh("GET")).toHaveLength(15);
-  expect(await other("GET")).toHaveLength(17);
+  expect(await fresh("GET")).toHaveLength(20);
+  expect(await other("GET")).toHaveLength(22);
   const page = await app.newPage(account);
   await saved(page);
   await composer(page).fill("Без плагина");

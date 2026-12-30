@@ -18,7 +18,7 @@ export default function MessageComposer({ client, chat, ...props }) {
       onTyping={typing}
       serializeText={serializeDraft}
       send={({ content, document }) => document
-        ? client.publish(chat, JSON.stringify(document), "interactive")
+        ? client.publish(chat, document, "interactive")
         : client.publish(chat, content, "text")
       }
     />

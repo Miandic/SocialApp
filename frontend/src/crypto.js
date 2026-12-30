@@ -355,5 +355,7 @@ export function createAccountCrypto(userId) {
     loadHistoryDeviceId: () => dbGet("history_device_id"),
     loadHistorySnapshot: () => dbGet("history_snapshot"),
     storeHistorySnapshot: snapshot => dbSet("history_snapshot", snapshot),
+    loadMediaIndex: chatId => dbGet("media:" + chatId),
+    storeMediaIndex: (chatId, entries) => dbSet("media:" + chatId, entries),
   };
 }

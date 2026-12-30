@@ -63,6 +63,7 @@ export default function SourceEditor({ ref, draft, tab, recovery, onEditorError,
     // Keep only immutable documents and selections across a retry, never a broken view.
     const saved = (recovery.current ??= {
       tab: "html",
+      media: source.media,
       html: { doc: source.html, selection: { anchor: range.from, head: range.to } },
       css: { doc: source.css },
       js: { doc: source.js },
@@ -86,6 +87,7 @@ export default function SourceEditor({ ref, draft, tab, recovery, onEditorError,
     function undoClear() {
       if (!checkpoints.length || Object.values(buffers).some((state) => state.doc.length)) return false;
       const previous = checkpoints.pop();
+      saved.media = previous.media;
       for (const name of Object.keys(tabs)) remember(name, previous[name]);
       view.setState(buffers[instance.current.current]);
       changed();
@@ -96,7 +98,8 @@ export default function SourceEditor({ ref, draft, tab, recovery, onEditorError,
     function clear() {
       const { current } = instance.current;
       dismissHints(view);
-      checkpoints.push({ ...buffers, [current]: view.state });
+      checkpoints.push({ ...buffers, [current]: view.state, media: saved.media });
+      saved.media = undefined;
       for (const name of Object.keys(tabs)) remember(name, makeBuffer(name, { doc: "" }));
       view.setState(buffers[current]);
       changed();
@@ -123,7 +126,7 @@ export default function SourceEditor({ ref, draft, tab, recovery, onEditorError,
     }
     for (const name of Object.keys(tabs)) buffers[name] = makeBuffer(name, saved[name]);
     const view = new EditorView({ parent: host.current, state: buffers[saved.tab] });
-    instance.current = { buffers, view, current: saved.tab, remember, clear, undoClear, changed };
+    instance.current = { buffers, view, saved, current: saved.tab, remember, clear, undoClear, changed };
     return () => {
       view.destroy();
       js.destroy();
@@ -194,6 +197,8 @@ export default function SourceEditor({ ref, draft, tab, recovery, onEditorError,
         const source = Object.fromEntries(
           Object.keys(tabs).map((name) => [name, buffers[name].doc.toString()]),
         );
+        const { media } = instance.current.saved;
+        if (media?.length) source.media = media;
         return { source, range: { from, to } };
       },
       renameUniform(previous, next) {
@@ -208,6 +213,7 @@ export default function SourceEditor({ ref, draft, tab, recovery, onEditorError,
         });
       },
       replaceSource({ source, cursor }) {
+        instance.current.saved.media = source.media;
         editBuffers((name, state) => {
           if (state.doc.toString() === source[name]) return;
           const selection = name === "html" ? { anchor: cursor } : state.selection;

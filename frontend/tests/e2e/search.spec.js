@@ -78,9 +78,9 @@ test("global search opens people by display name, handles paging and preserves d
   await button(dialog, "Show more").click();
   await expect(cards).toHaveCount(16);
   await button(dialog, "Show more").click();
-  await expect(cards).toHaveCount(17);
+  await expect(cards).toHaveCount(22);
   await expect(button(dialog, "Show more")).toHaveCount(0);
-  expect(new Set(await cards.evaluateAll(links => links.map(link => link.href))).size).toBe(17);
+  expect(new Set(await cards.evaluateAll(links => links.map(link => link.href))).size).toBe(22);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);

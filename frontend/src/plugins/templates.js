@@ -1,7 +1,8 @@
 import { t } from "../shared/i18n.js";
 import { expand } from "./expand.js";
 import { scopeInsertion } from "./scope/insertion.js";
-import { readFields, referenceIssue, schemaError, validValue } from "./uniforms.js";
+import { fileError, isMedia, readFields, referenceIssue, schemaError, validValue } from "./uniforms.js";
+import { readAssets, referencedMedia } from "./media/resources.js";
 
 export function describeTemplate(template) {
   const fields = readFields(template);
@@ -22,8 +23,17 @@ export function renderTemplate(template, values, { id, selection = "", markText 
   const issue = referenceIssue(template, template.fields);
   if (issue) throw new Error(issue.message);
   const missing = template.fields.find((field) => !validValue(field, values[field.name]));
-  if (missing) throw new Error(t("Check the “{label}” field", { label: missing.label }));
-  return scopeInsertion(expand(template, values, { id, selection, markText }), id);
+  if (missing) {
+    const files = values[missing.name] ?? [];
+    const error = isMedia(missing.type) && Array.isArray(files) && fileError(missing, files);
+    throw new Error(error || t("Check the “{label}” field", { label: missing.label }));
+  }
+  const result = scopeInsertion(expand(template, values, { id, selection, markText }), id);
+  const assets = template.assets ?? readAssets(template.resources ?? []);
+  const picked = template.fields.filter((field) => isMedia(field.type)).flatMap(({ name }) => values[name] ?? []);
+  const media = referencedMedia({ ...result, media: [...assets, ...picked] });
+  if (media.length) result.media = media;
+  return result;
 }
 
 export function applyTemplate(source, range, template, values, id = insertionId(source)) {
@@ -36,11 +46,16 @@ export function applyTemplate(source, range, template, values, id = insertionId(
   if (slot) insert.html = insert.html.replaceAll(slot, () => selected);
   const end = template.kind === "Modifier" ? to : from;
   const append = (current, added) => (added ? [current, added].filter(Boolean).join("\n\n") : current);
+  const media = new Map((source.media ?? []).map((entry) => [entry.ref, entry]));
+  for (const entry of insert.media ?? []) {
+    if (!media.has(entry.ref)) media.set(entry.ref, entry);
+  }
   return {
     source: {
       html: source.html.slice(0, from) + insert.html + source.html.slice(end),
       css: append(source.css, insert.css),
       js: append(source.js, insert.js),
+      ...(media.size ? { media: [...media.values()] } : {}),
     },
     cursor: from + insert.html.length,
   };

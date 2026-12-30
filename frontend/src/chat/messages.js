@@ -1,5 +1,6 @@
 import { t } from "../shared/i18n.js";
 import { devices, messenger } from "../api.js";
+import { publishDocument } from "../plugins/document.js";
 
 const LOCKED = "🔒 [encrypted]";
 const BUNDLE_TTL = 60_000;
@@ -35,7 +36,7 @@ export function mergeMessages(history, live, removed = new Set()) {
   return [...byId.values()].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
 }
 
-export function messageStore(device, keys, send) {
+export function messageStore(device, keys, send, signal) {
   const cache = new Map();
 
   async function getBundles(chat) {
@@ -61,6 +62,11 @@ export function messageStore(device, keys, send) {
 
   async function publish(chat, content, type) {
     const msg = { type: "send_message", chat_id: chat.id, message_type: type };
+    if (type === "interactive") {
+      const doc = await publishDocument(content, { chatId: chat.id, keys, signal });
+      if (doc.media) msg.media_ids = [...new Set(doc.media.map(entry => entry.id))];
+      content = JSON.stringify(doc);
+    }
     if (device.plain) {
       msg.encrypted_content = content;
       msg.nonce = type + "-" + Date.now();
@@ -70,7 +76,7 @@ export function messageStore(device, keys, send) {
         throw new Error(t("Cannot send: encryption keys not loaded. Try reopening the chat."));
       msg.device_ciphertexts = await keys.encryptForDevices(content, bundles);
     }
-    send(msg);
+    return send(msg);
   }
 
   function observe(message) {

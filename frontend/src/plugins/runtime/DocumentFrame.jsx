@@ -3,10 +3,24 @@ import DocumentNetwork from "./DocumentNetwork.jsx";
 import { guardLoops } from "./guardLoops.js";
 import { t } from "../../shared/i18n.js";
 import bootstrap from "./frame.html?raw";
+import containerScript from "./frame-container.js?raw";
+import playerScript from "./frame-player.js?raw";
+import playerStyle from "./frame-player.css?raw";
+import { createContainerHost } from "./containerHost.js";
+import "./container.css";
+import SpeedPopup from "./SpeedPopup.jsx";
+import { useVolumePopup } from "./VolumePopup.jsx";
 import runtime from "./plugin-api.js?bundle";
+import { loadMedia, referencedMedia } from "../media/resources.js";
+import { createGesture, frameFiles } from "./actions.js";
+import ActionDialog, { requestAction } from "./ActionDialog.jsx";
+import { useMediaGate } from "./MediaConsent.jsx";
 
 // A fixed data URL gives each sandbox an opaque origin without an app session.
-const frameUrl = "data:text/html;charset=utf-8," + encodeURIComponent(bootstrap);
+const frameUrl = "data:text/html;charset=utf-8," + encodeURIComponent(
+  bootstrap.replace("/* FRAME_HELPERS */", () => containerScript + "\n" + playerScript)
+    .replace("/* PLAYER_STYLE */", () => playerStyle),
+);
 const denied = [
   "camera",
   "microphone",
@@ -40,12 +54,16 @@ function useFrameScale(viewport, density) {
 }
 
 export default function DocumentFrame(props) {
+  const gate = useMediaGate(props.approvedMedia ? null : props.source, props.onReady);
+  if (gate) return gate;
   if (props.previewOnly) return <Sandbox {...props} />;
   // Published documents, preview revisions and template samples each key the
   // frame by their snapshot. React may update the title without replacing it.
   return (
     <DocumentNetwork {...props}>
-      {(network, menu) => <Sandbox {...props} network={network} onMenu={menu} />}
+      {(network, menu, prompting) => (
+        <Sandbox {...props} network={network} onMenu={menu} prompting={prompting} />
+      )}
     </DocumentNetwork>
   );
 }
@@ -53,19 +71,35 @@ export default function DocumentFrame(props) {
 function Sandbox({
   source,
   network,
+  prompting,
   title = t("Interactive message"),
   onMenu,
   onReady,
   onError,
   previewOnly,
   onHandlers,
+  approvedMedia,
 }) {
-  const [height, setHeight] = useState(42);
+  const [extentBelow, setExtentBelow] = useState(0);
+  const [notice, setNotice] = useState("");
   const viewport = useRef(null);
   const [density, setDensity] = useState(window.devicePixelRatio);
   const scale = useFrameScale(viewport, density);
   const [error, setError] = useState("");
   const channel = useRef(null);
+  const volume = useVolumePopup(viewport, channel);
+  const session = useRef(null);
+  const [controls, setControls] = useState(false);
+  const [action, setAction] = useState(null);
+  const inert = previewOnly && !controls;
+  const promptOpen = useRef(false);
+  useLayoutEffect(() => {
+    promptOpen.current = Boolean(prompting);
+    if (prompting) {
+      volume.close();
+      session.current?.container.restore();
+    }
+  }, [prompting, volume.close]);
 
   const lastBeat = useRef(0);
   const watchdog = useRef(null);
@@ -78,6 +112,7 @@ function Sandbox({
       document.removeEventListener("visibilitychange", resume);
       clearInterval(watchdog.current);
       channel.current?.close();
+      session.current?.controller.abort();
     };
   }, []);
 
@@ -85,6 +120,7 @@ function Sandbox({
     function fail(message, line, column) {
       clearInterval(watchdog.current);
       channel.current?.close();
+      session.current?.controller.abort();
       network?.close();
       setError(message);
       if (onError) onError({ message, line, column });
@@ -98,6 +134,15 @@ function Sandbox({
     }
     const { port1, port2 } = new MessageChannel();
     channel.current = port1;
+    const controller = new AbortController();
+    const gesture = createGesture();
+    const { signal } = controller;
+    const container = createContainerHost({
+      viewport: viewport.current, port: port1, gesture, signal, onExtent: setExtentBelow,
+      promptOpen,
+    });
+    session.current = { controller, gesture, container };
+    let allowActions = !previewOnly;
     const frame = event.currentTarget;
     let ready = false;
     lastBeat.current = performance.now();
@@ -108,6 +153,7 @@ function Sandbox({
       if (!document.hidden && now - lastBeat.current > 10000) fail(t("Script time limit exceeded"));
     }, 2000);
     port1.onmessage = ({ data }) => {
+      if (signal.aborted) return;
       const now = performance.now();
       if (now - windowStart >= 1000) {
         windowStart = now;
@@ -118,9 +164,30 @@ function Sandbox({
         lastBeat.current = now;
       } else if (previewOnly && data?.type === "handlers") {
         onHandlers?.();
+      } else if (previewOnly && !source.js.trim() && data?.type === "controls") {
+        allowActions = true;
+        setControls(true);
+      } else if (allowActions && data?.type === "gesture") {
+        gesture.grant(data.token);
+      } else if (allowActions && data?.type === "volume" && !promptOpen.current) {
+        volume.receive(data, gesture);
+      } else if (allowActions && data?.type === "action" && Number.isSafeInteger(data.id)) {
+        const reply = result => port1.postMessage({ type: "actionResult", id: data.id, result });
+        if (data.action === "container") {
+          if (data.operation !== "resize") volume.close();
+          reply(container.request(data));
+        } else if (!gesture.consume() || (previewOnly && data.action === "pick") ||
+                   (data.action === "speed" && promptOpen.current)) {
+          reply(data.action === "pick" ? null : false);
+        } else {
+          volume.close();
+          if (data.action !== "speed") container.restore();
+          requestAction(data, signal, setAction, reply, viewport.current);
+        }
       } else if (network && (data?.type === "fetch" || data?.type === "abort")) {
         network.handle(data, reply => port1.postMessage(reply, reply.body ? [reply.body] : []));
       } else if (onMenu && data?.type === "contextmenu") {
+        if (container.restore()) return;
         const { x, y } = data;
         const rect = viewport.current?.getBoundingClientRect();
         if (!rect) return;
@@ -138,7 +205,7 @@ function Sandbox({
       } else if (Number.isFinite(data?.height)) {
         if (previewOnly && data.empty) return fail(t("Interactive message"));
         setDensity(window.devicePixelRatio);
-        setHeight(Math.max(36, Math.min(380, data.height)));
+        container.measure(data.height);
         if (!ready) {
           ready = true;
           onReady?.();
@@ -146,23 +213,34 @@ function Sandbox({
       }
     };
     const { html, css } = source;
-    if (previewOnly) {
-      frame.contentWindow.postMessage({ html, css, previewOnly: true }, "*", [port2]);
-      return;
-    }
-    let js;
+    let js, entries;
     try {
-      js = guardLoops(source.js, t("Script time limit exceeded"));
+      entries = referencedMedia(source);
+      if (!previewOnly) js = guardLoops(source.js, t("Script time limit exceeded"));
     } catch (error) {
       port2.close();
       fail(error.message, error.loc?.line, error.loc && error.loc.column + 1);
       return;
     }
-    frame.contentWindow.postMessage(
-      { html, css, js, runtime, menu: Boolean(onMenu), scriptError: t("JavaScript error") },
-      "*",
-      [port2],
-    );
+    // Transfer the port to this exact frame before waiting for asynchronous loads.
+    frame.contentWindow.postMessage({ token: gesture.token, menu: Boolean(onMenu) }, "*", [port2]);
+    const cached = approvedMedia?.current;
+    if (entries.length && !cached) setNotice(t("Loading…"));
+    const delivery = cached ? Promise.resolve(cached) : frameFiles(entries, loadMedia, signal);
+    delivery.then(files => {
+      if (signal.aborted) return;
+      const missing = files.some(file => !file.blob);
+      if (approvedMedia && !missing) approvedMedia.current = files;
+      setNotice(missing ? t("File unavailable") : "");
+      port1.postMessage({
+        type: "render", html, css, files, previewOnly, staticDocument: !source.js.trim(),
+        labels: Object.fromEntries(["Play", "Pause", "Mute", "Unmute", "Seek", "Playback speed",
+          "Expand", "Previous", "Next", "Playback failed"].map(key => [key, t(key)])),
+        js, runtime: previewOnly ? undefined : runtime, scriptError: t("JavaScript error"),
+      });
+    }).catch(() => {
+      if (!signal.aborted) fail(t("File unavailable"));
+    });
   }
 
   // With mismatched densities Chrome can route a tap to either the iframe
@@ -171,12 +249,16 @@ function Sandbox({
   // distinguish clicks from scrolling, and keep native input everywhere else.
   const scaled = scale !== null && scale !== 1;
   function forwardInput(event) {
-    if (previewOnly || !event.isTrusted || !scaled) return;
+    if (inert || !event.isTrusted || !scaled || event.target !== event.currentTarget) return;
     const { type, pointerId, pointerType, isPrimary, button, buttons, pressure, detail } = event.nativeEvent;
     const rect = viewport.current.getBoundingClientRect();
     const x = event.clientX - rect.left;
     const y = event.clientY - rect.top;
     if (x >= 0 && y >= 0 && x < rect.width && y < rect.height) {
+      if (type === "click" && session.current) {
+        const { gesture } = session.current;
+        gesture.grant(gesture.token);
+      }
       channel.current?.postMessage({ type, x, y, pointerId, pointerType, isPrimary, button, buttons, pressure, detail });
     } else if (type !== "click") {
       channel.current?.postMessage({ type: "pointercancel", pointerId, pointerType, isPrimary });
@@ -191,31 +273,51 @@ function Sandbox({
       </div>
     );
   const extent = scale * 100 + "%";
+  const scroll = scaled && !inert && extentBelow > 0;
   return (
-    <div
-      className="plugin-viewport"
-      ref={viewport}
-      style={{ height }}
-      onClick={forwardInput}
-      onPointerDown={forwardInput}
-      onPointerMove={forwardInput}
-      onPointerCancel={forwardInput}
-      onPointerUp={forwardInput}
-    >
-      {scale !== null && (
-        <iframe
-          className="plugin-frame"
-          title={title}
-          sandbox="allow-scripts"
-          inert={previewOnly}
-          tabIndex={previewOnly ? -1 : undefined}
-          allow={denied}
-          referrerPolicy="no-referrer"
-          src={frameUrl}
-          onLoad={start}
-          style={{ width: extent, height: extent, pointerEvents: scaled || previewOnly ? "none" : undefined }}
-        />
-      )}
-    </div>
+    <>
+      {notice && <div role="status">{notice}</div>}
+      <div className="plugin-slot">
+        <div className="plugin-layer" aria-label={title}>
+          <div
+            className="plugin-viewport"
+            ref={viewport}
+            style={{ overflowY: scroll ? "auto" : undefined,
+              touchAction: scaled && !inert ? "pan-y pinch-zoom" : undefined }}
+            onScroll={event => {
+              if (scroll) channel.current?.postMessage({ type: "scroll", top: event.currentTarget.scrollTop });
+            }}
+            onClick={forwardInput}
+            onPointerDown={forwardInput}
+            onPointerMove={forwardInput}
+            onPointerCancel={forwardInput}
+            onPointerUp={forwardInput}
+          >
+            <div style={{ position: "sticky", top: 0, height: "100%", overflow: "clip",
+              pointerEvents: scaled || inert ? "none" : undefined }}>
+              {scale !== null && (
+                <iframe
+                  className="plugin-frame"
+                  title={title}
+                  sandbox="allow-scripts"
+                  inert={inert}
+                  tabIndex={inert ? -1 : undefined}
+                  allow={denied}
+                  referrerPolicy="no-referrer"
+                  src={frameUrl}
+                  onLoad={start}
+                  style={{ width: extent, height: extent, pointerEvents: scaled || inert ? "none" : undefined }}
+                />
+              )}
+            </div>
+            {scroll && <div aria-hidden style={{ height: extentBelow, pointerEvents: "none" }} />}
+          </div>
+          <button type="button" className="plugin-layer-close" aria-label={t("Close")}>×</button>
+        </div>
+      </div>
+      {action?.action === "speed" ? (
+        <SpeedPopup request={action} viewport={viewport} />
+      ) : action ? <ActionDialog request={action} /> : volume.popup}
+    </>
   );
 }

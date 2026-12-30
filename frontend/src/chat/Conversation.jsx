@@ -11,11 +11,11 @@ import Composer from "./composer/Composer.jsx";
 import MessageContent from "./content/MessageContent.jsx";
 import { previewText } from "./content/parse.js";
 
-function Message({ msg, previous, mine, status, openMenu, group, stopped }) {
+function Message({ msg, previous, mine, status, openMenu, group, stopped, chatId }) {
   const { navigate, chat, user, trust } = useSession();
   const actions = useRef(null);
   const interactive = msg.message_type === "interactive";
-  const source = useMemo(() => (interactive ? readDocument(msg.content) : null), [interactive, msg.content]);
+  const source = useMemo(() => interactive ? readDocument(msg.content, chatId) : null, [interactive, msg.content, chatId]);
   const supported = !group && source && !msg.missingCopy;
   function showMenu(point) {
     openMenu(point && { message: msg, ...point, source: supported ? source : null, actions: actions.current });
@@ -89,7 +89,7 @@ export default function Conversation({ chat, client, revision, back }) {
 
   async function copy() {
     try {
-      await navigator.clipboard.writeText(previewText(menu.message.content, menu.message.message_type));
+      await navigator.clipboard.writeText(previewText(menu.message.content, menu.message.message_type, chat.id));
     } catch {
       toast(t("Unable to copy text"));
     }
@@ -156,6 +156,7 @@ export default function Conversation({ chat, client, revision, back }) {
               previous={entries[i - 1]}
               openMenu={setMenu}
               group={chat.is_group}
+              chatId={chat.id}
               stopped={stopped}
               mine={msg.sender_id === user.id}
               status={i === read ? "visible read" : i === mine ? "visible" : ""}

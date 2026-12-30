@@ -1,6 +1,7 @@
 import { locale, t } from "../../shared/i18n.js";
 import { useMemo, useState } from "react";
-import { isNumeric, readFields, referenceIssue, schemaError } from "../uniforms.js";
+import { isMedia, isNumeric, readFields, referenceIssue, schemaError } from "../uniforms.js";
+import FilePicker from "./FilePicker.jsx";
 import { applyTemplate, insertionId } from "../templates.js";
 import { createDocument } from "../document.js";
 import DocumentFrame from "../runtime/DocumentFrame.jsx";
@@ -20,6 +21,7 @@ export function sample(source, kind = source.kind, fields = readFields(source)) 
 
 function Uniform({ field, value, change }) {
   const { type, label, min, max, step } = field;
+  if (isMedia(type)) return <FilePicker field={field} value={value} change={change} />;
   const number = isNumeric(type);
   const slider = number && field.control === "range";
   return (
@@ -93,7 +95,7 @@ function PluginPreview({ result }) {
 }
 
 export default function TemplateSettings({ template, snapshot, currentSnapshot, apply, back, issue }) {
-  const [overrides, setOverrides] = useState({});
+  const [overrides, setOverrides] = useState(() => template.prefill ?? {});
   const [id] = useState(() => insertionId(snapshot.source));
   const result = useMemo(
     () => prepareTemplate({ template, snapshot, issue, apply }, overrides, id),

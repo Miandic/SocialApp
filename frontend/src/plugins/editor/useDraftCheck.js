@@ -43,7 +43,7 @@ export default function useDraftCheck(editor, preview) {
   }, [editor, locale]);
 
   const issue = checked?.issue ?? (preview && runtime?.id === checked?.id ? runtime : null);
-  const showIssue = issue && (preview || Object.values(checked.source).some((part) => part.trim()));
+  const showIssue = issue && (preview || ["html", "css", "js"].some((key) => checked.source[key].trim()));
   useEffect(() => {
     if (!preview) setRuntime(null);
     editor.current?.markIssue(issue);

@@ -122,6 +122,14 @@ function scriptString(context, getHtml) {
   const text = state.sliceDoc(from, pos);
   const quote = state.sliceDoc(node.from, from);
   if (text.endsWith(quote)) return null;
+  if (receiver?.endsWith(".media") && ["info", "blob", "url", "download"].includes(method)) {
+    const refs = new Set(getHtml().doc.toString().match(/media:[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/gi));
+    if (refs.size) return {
+      from,
+      options: Array.from(refs, label => ({ label, detail: "HTML", type: "constant" })),
+      validFor: /^[\w:-]*$/,
+    };
+  }
   const instance = instanceAt(state, args, receiver);
   function names(prefix, raw) {
     return selectors(getHtml(), prefix, instance, raw).map(option => {

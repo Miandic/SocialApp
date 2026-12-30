@@ -19,9 +19,11 @@ export function declaredOrigins(js) {
 
 // No document text, paths or query strings go into local storage. Edits invalidate
 // previous grants, including changes to another plugin sharing the same DOM.
-export async function permissionKey(documentKey, { html, css, js }) {
+export async function permissionKey(documentKey, { html, css, js, media }) {
   if (!documentKey || !globalThis.crypto?.subtle) return null;
-  const bytes = new TextEncoder().encode(JSON.stringify([documentKey, html, css, js]));
+  const snapshot = [documentKey, html, css, js];
+  if (media?.length) snapshot.push(media);
+  const bytes = new TextEncoder().encode(JSON.stringify(snapshot));
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return "diffract:network:" + Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
 }

@@ -4,6 +4,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::errors::{AppError, AppResult};
+use crate::modules::media::links::{self, Media};
 
 const MAX_DOCUMENT_BYTES: usize = 64 * 1024;
 
@@ -17,6 +18,8 @@ struct PostDocument<'a> {
     css: &'a str,
     js: &'a str,
     preview: &'a str,
+    #[serde(default)]
+    media: Vec<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -29,7 +32,7 @@ pub struct CreatePostRequest {
 impl CreatePostRequest {
     /// Old clients see the document's own fallback text, even if a separate
     /// content field was supplied. Never interpret author code on the server.
-    pub fn validated_content(&self) -> AppResult<&str> {
+    pub fn validated(&self) -> AppResult<(&str, Media)> {
         let Some(document) = &self.document else {
             let content = self.content.as_deref().unwrap_or_default();
             if !(1..=5000).contains(&content.chars().count()) || content.contains('\0') {
@@ -37,7 +40,7 @@ impl CreatePostRequest {
                     "Post content must be 1-5000 characters without NUL".into(),
                 ));
             }
-            return Ok(content);
+            return Ok((content, Media::new()));
         };
 
         // Serde also accepts positional arrays for structs. Require an object.
@@ -75,7 +78,7 @@ impl CreatePostRequest {
         if bytes.len() > MAX_DOCUMENT_BYTES {
             return Err(AppError::Validation("Post document exceeds 64 KiB".into()));
         }
-        Ok(doc.preview)
+        Ok((doc.preview, links::descriptors(&doc.media)?))
     }
 }
 
@@ -146,7 +149,7 @@ mod tests {
     fn plain_posts_keep_full_text_and_legacy_attachments() {
         let text = "🌐".repeat(5000);
         let post = request(json!({"content":text, "media_urls":["/image.jpg"]}));
-        assert_eq!(post.validated_content().unwrap(), text);
+        assert_eq!(post.validated().unwrap().0, text);
         assert!(post.document.is_none());
         assert_eq!(post.media_urls.unwrap(), ["/image.jpg"]);
         for body in [
@@ -154,31 +157,40 @@ mod tests {
             json!({"content":""}),
             json!({"content":text + "!"}),
         ] {
-            assert!(request(body).validated_content().is_err());
+            assert!(request(body).validated().is_err());
         }
     }
 
     #[test]
     fn interactive_posts_use_the_snapshot_preview() {
         let post = request(json!({"document":document(), "content":"other"}));
-        assert_eq!(post.validated_content().unwrap(), "Привет");
+        assert_eq!(post.validated().unwrap().0, "Привет");
         assert_eq!(post.document.unwrap(), document());
         let mut doc = document();
         doc["html"] = json!("");
         doc["js"] = json!("throw new Error()");
         doc["preview"] = json!("🌐".repeat(180));
         let post = request(json!({"document":doc}));
-        assert_eq!(post.validated_content().unwrap(), "🌐".repeat(180));
+        assert_eq!(post.validated().unwrap().0, "🌐".repeat(180));
+    }
+
+    #[test]
+    fn public_media_is_validated_before_storage() {
+        let mut doc = document();
+        let id = Uuid::new_v4();
+        doc["media"] = json!([{"id":id, "ref":Uuid::new_v4(), "name":"pic.png",
+            "type":"image/png", "size":40}]);
+        let post = request(json!({"document":doc}));
+        assert_eq!(post.validated().unwrap().1[&id], 40);
+        doc["media"][0]["key"] = json!("private");
+        assert!(request(json!({"document":doc})).validated().is_err());
     }
 
     #[test]
     fn invalid_documents_cannot_fall_back_to_plain_text() {
         let invalid = |doc| {
             let post = request(json!({"document":doc, "content":"valid text"}));
-            assert!(matches!(
-                post.validated_content(),
-                Err(AppError::Validation(_))
-            ));
+            assert!(matches!(post.validated(), Err(AppError::Validation(_))));
         };
         invalid(json!([1, "html", "", "", "text"]));
         for key in ["version", "html", "css", "js", "preview"] {
@@ -195,6 +207,7 @@ mod tests {
             ("preview", json!(" ")),
             ("preview", json!("🌐".repeat(181))),
             ("extra", json!(true)),
+            ("media", json!(null)),
         ] {
             let mut doc = document();
             doc[key] = value;
@@ -210,10 +223,8 @@ mod tests {
         doc["js"] = json!("x".repeat(padding));
         let pretty = serde_json::to_string_pretty(&json!({"document":doc})).unwrap();
         let post: CreatePostRequest = serde_json::from_str(&pretty).unwrap();
-        assert_eq!(post.validated_content().unwrap(), "Привет");
+        assert_eq!(post.validated().unwrap().0, "Привет");
         doc["js"] = json!("x".repeat(padding + 1));
-        assert!(request(json!({"document":doc}))
-            .validated_content()
-            .is_err());
+        assert!(request(json!({"document":doc})).validated().is_err());
     }
 }

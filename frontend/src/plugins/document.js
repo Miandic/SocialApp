@@ -1,4 +1,5 @@
 import { t } from "../shared/i18n.js";
+import { publishMedia, readMedia, referencedMedia } from "./media/resources.js";
 export const MAX_BYTES = 64 * 1024;
 const VERSION = 1;
 const encoder = new TextEncoder();
@@ -34,19 +35,31 @@ export function summary(html) {
   ) || "Интерактивный документ";
 }
 
-export function createDocument({ html, css, js }) {
+function checkSize(doc) {
+  if (encoder.encode(JSON.stringify(doc)).length > MAX_BYTES)
+    throw new Error(t("Document size limit is 64 KB"));
+  return doc;
+}
+
+export async function publishDocument(doc, context) {
+  return checkSize(await publishMedia(doc, context));
+}
+
+export function createDocument(source) {
+  const { html, css, js } = source;
   if (!html.trim() && !js.trim()) throw new Error(t("Add HTML or JavaScript"));
   if ([html, css, js].some((part) => part.includes("\0")))
     throw new Error(t("The document contains an invalid null character"));
   const limit = t("Document size limit is 64 KB");
   if (html.length + css.length + js.length > MAX_BYTES) throw new Error(limit);
   const doc = { version: VERSION, html, css, js, preview: summary(html) };
-  if (encoder.encode(JSON.stringify(doc)).length > MAX_BYTES) throw new Error(limit);
-  return doc;
+  const media = referencedMedia(source);
+  if (media.length) doc.media = media;
+  return checkSize(doc);
 }
 
 // Chat history carries JSON strings, the posts API returns the parsed object.
-export function readDocument(content) {
+export function readDocument(content, chatId) {
   if (content == null) return null;
   try {
     const serialized = typeof content === "string" ? content : JSON.stringify(content);
@@ -57,7 +70,9 @@ export function readDocument(content) {
       !["html", "css", "js", "preview"].every((k) => typeof doc[k] === "string")
     )
       return null;
-    return { html: doc.html, css: doc.css, js: doc.js, preview: truncatePreview(doc.preview) };
+    const source = { html: doc.html, css: doc.css, js: doc.js, preview: truncatePreview(doc.preview) };
+    if (doc.media) source.media = readMedia(doc.media, chatId);
+    return source;
   } catch {
     return null;
   }

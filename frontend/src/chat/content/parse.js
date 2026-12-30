@@ -49,8 +49,8 @@ export function parseContent(content) {
   return { kind: "text", spans: [{ text: String(content ?? ""), styles: [] }] };
 }
 
-export function previewText(content, type) {
-  if (type === "interactive") return readDocument(content)?.preview || t("Interactive message");
+export function previewText(content, type, chatId) {
+  if (type === "interactive") return readDocument(content, chatId)?.preview || t("Interactive message");
   const value = parseContent(content);
   switch (value.kind) {
     case "text":

@@ -4,7 +4,8 @@ import { parser as cssParser } from "@lezer/css";
 import { tokenizer } from "acorn";
 import { escapeAttribute } from "entities";
 import { escapeText } from "./document.js";
-import { tokenPattern } from "./uniforms.js";
+import { isMedia, tokenPattern } from "./uniforms.js";
+import { mediaToken } from "./media/resources.js";
 
 // Keep the original offsets while finding quoted strings in a template.
 function mask(source) {
@@ -34,7 +35,7 @@ function jsRenderer(source) {
 }
 
 function cssValue(value, type, quoted) {
-  if (!quoted && type !== "String" && (type !== "Enum" || /^-?[a-zA-Z_][\w-]*$/.test(value)))
+  if (!quoted && type !== "String" && !isMedia(type) && (type !== "Enum" || /^-?[a-zA-Z_][\w-]*$/.test(value)))
     return String(value);
   const text = String(value).replace(/[\x00-\x1f\\"'</]/g, (c) => "\\" + c.charCodeAt(0).toString(16) + " ");
   return quoted ? text : '"' + text + '"';
@@ -71,7 +72,8 @@ function htmlRenderer(source, markText) {
       (/^(href|xlink:href|src|action|formaction|data)$/.test(name) && ["String", "Enum"].includes(type))
     )
       throw new Error(t("A parameter cannot be inserted into the {name} attribute.", { name }));
-    const text = name === "style" ? cssValue(value, type, false) : String(value);
+    // A validated media reference is safe in either url(media:…) or url('media:…').
+    const text = name === "style" && !isMedia(type) ? cssValue(value, type, false) : String(value);
     const escaped = escapeAttribute(text)
       .replaceAll("'", "&#39;")
       .replaceAll("<", "&lt;")
@@ -90,7 +92,9 @@ export function expand(template, values, { id, selection, markText }) {
     return input.replace(tokenPattern, (original, name, at) => {
       if (name === "selection") return selection;
       if (name === "id") return renderer === jsRenderer ? format(id, "id", at, original.length) : id;
-      return format(values[name], types.get(name), at, original.length);
+      const type = types.get(name);
+      const value = isMedia(type) ? (values[name] ?? []).map(mediaToken).join(" ") : values[name];
+      return format(value, type, at, original.length);
     });
   }
   return {

@@ -65,6 +65,27 @@ fn valid_enum(field: &Value) -> bool {
     values.contains(initial)
 }
 
+fn valid_media(field: &Value) -> bool {
+    static FILTER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?-u)^(?:\.[\w.-]+|[\w.+-]+/(?:\*|[\w.+-]+))$").unwrap());
+    let keys = [
+        "type", "name", "label", "initial", "required", "multiple", "accept", "maxCount", "maxSize",
+    ];
+    field
+        .as_object()
+        .is_some_and(|obj| obj.len() == keys.len() && keys.iter().all(|k| obj.contains_key(*k)))
+        && field["initial"].is_null()
+        && field["required"].is_boolean()
+        && field["multiple"].is_boolean()
+        && field["accept"].as_str().is_some_and(|s| {
+            s.len() <= 1024
+                && !s.contains(char::is_control)
+                && (s.is_empty() || s.split(',').all(|f| FILTER.is_match(f.trim())))
+        })
+        && matches!(field["maxCount"].as_u64(), Some(1..=64))
+        && matches!(field["maxSize"].as_u64(), Some(1..=209715200))
+}
+
 fn valid_field(field: &Value) -> bool {
     if field["label"].as_str().is_none_or(|s| s.trim().is_empty()) {
         return false;
@@ -83,6 +104,7 @@ fn valid_field(field: &Value) -> bool {
         Some("Integer") => valid_number(field, true),
         Some("Float") => valid_number(field, false),
         Some("Enum") => valid_enum(field),
+        Some("Image" | "Video" | "Audio" | "File") => valid_media(field),
         _ => false,
     }
 }
@@ -125,4 +147,36 @@ pub(super) fn validate(source: &Source, release: bool) -> AppResult<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn media_schema_has_limits_and_no_personal_defaults() {
+        for kind in ["Image", "Video", "Audio", "File"] {
+            let field = json!({"type":kind,"name":"upload","label":"Upload","initial":null,
+                "multiple":true,"required":false,"accept":"","maxCount":64,"maxSize":209715200});
+            assert!(valid_field(&field));
+            let mut filtered = field.clone();
+            filtered["accept"] = json!("image/*, .jpg, audio/ogg");
+            assert!(valid_field(&filtered));
+            for (key, value) in [
+                ("accept", json!(".jpg,")),
+                ("initial", json!("private")),
+                ("key", json!("secret")),
+                ("maxCount", json!(65)),
+                ("maxSize", json!(209715201)),
+                ("multiple", json!(0)),
+                ("maxSize", json!(0)),
+                ("maxCount", json!(1.5)),
+            ] {
+                let mut bad = field.clone();
+                bad[key] = value;
+                assert!(!valid_field(&bad));
+            }
+        }
+    }
 }

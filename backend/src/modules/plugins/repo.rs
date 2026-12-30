@@ -3,6 +3,7 @@ use uuid::Uuid;
 
 use super::models::{Detail, Likes, Mark, Overview, Plugin, PluginCard, SavePlugin, Source};
 use crate::errors::{AppError, AppResult};
+use crate::modules::media::links;
 
 fn missing() -> AppError {
     AppError::NotFound("Плагин или версия недоступны".into())
@@ -15,7 +16,8 @@ const SUMMARY: &str = "
     COALESCE(CASE WHEN p.author_id = $1 THEN p.draft->>'cover' END, p.cover) AS cover,
     p.deleted_at IS NOT NULL AS deleted,
     p.author_id = $1 AND p.draft IS NOT NULL AS has_draft,
-    l.version_id, v.version, v.kind, COALESCE(l.is_favorite, false) AS is_favorite, l.last_used_at,
+    l.version_id, v.version, v.kind, COALESCE(v.uniforms, '[]'::jsonb) AS uniforms,
+    COALESCE(l.is_favorite, false) AS is_favorite, l.last_used_at,
     COALESCE(supports_quick_input(v), false) AS supports_quick_input,
     COALESCE(l.version_id = (SELECT quick_input_version($1)), false) AS is_default";
 
@@ -24,7 +26,7 @@ const JOINS: &str = "
     LEFT JOIN plugin_library l ON l.plugin_id = p.id AND l.user_id = $1
     LEFT JOIN plugin_versions v ON v.id = l.version_id";
 
-// The list never transfers source code, including drafts.
+// Only the pinned version's input schema is needed for file selection.
 pub async fn list(db: &PgPool, user: Uuid) -> AppResult<Vec<Plugin>> {
     Ok(sqlx::query_as(&format!(
         "SELECT {SUMMARY} {JOINS}
@@ -179,6 +181,7 @@ pub async fn source(db: &PgPool, user: Uuid, id: Uuid, version: Uuid) -> AppResu
 
 pub async fn save(db: &PgPool, user: Uuid, id: Option<Uuid>, req: SavePlugin) -> AppResult<Uuid> {
     req.validate()?;
+    let media = links::plugin(&req.source.resources)?;
     let mut tx = db.begin().await?;
     // Keep unreleased metadata out of other users' libraries too.
     let draft = (!req.release).then(|| serde_json::json!({
@@ -253,6 +256,7 @@ pub async fn save(db: &PgPool, user: Uuid, id: Option<Uuid>, req: SavePlugin) ->
         .bind(&s.resources)
         .fetch_one(&mut *tx)
         .await?;
+        links::attach(&mut tx, user, links::Owner::Version(version_id), &media).await?;
         // Never move a pin on release, even for the author.
         if number == 1 {
             sqlx::query(
@@ -264,7 +268,10 @@ pub async fn save(db: &PgPool, user: Uuid, id: Option<Uuid>, req: SavePlugin) ->
             .execute(&mut *tx)
             .await?;
         }
+    } else {
+        links::attach(&mut tx, user, links::Owner::Draft(id), &media).await?;
     }
+    links::prune_draft(&mut tx, id, (!req.release).then_some(&media)).await?;
     tx.commit().await?;
     Ok(id)
 }
@@ -304,6 +311,11 @@ pub async fn delete(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<()> {
     )?;
     sqlx::query("DELETE FROM plugin_library WHERE user_id = $1 AND plugin_id = $2")
         .bind(user)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    links::prune_draft(&mut tx, id, None).await?;
+    sqlx::query("SELECT release_unpinned_media($1)")
         .bind(id)
         .execute(&mut *tx)
         .await?;
@@ -386,13 +398,22 @@ pub async fn mark(db: &PgPool, user: Uuid, id: Uuid, mark: Mark) -> AppResult<()
 }
 
 pub async fn remove(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<()> {
+    // Serialize the last two unpins with each other and with soft deletion.
+    // The trigger must see committed removals in its library snapshot.
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT FROM plugins WHERE id=$1 FOR UPDATE")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
     changed(
         sqlx::query("DELETE FROM plugin_library WHERE user_id = $1 AND plugin_id = $2")
             .bind(user)
             .bind(id)
-            .execute(db)
+            .execute(&mut *tx)
             .await?,
-    )
+    )?;
+    tx.commit().await?;
+    Ok(())
 }
 
 fn changed(result: sqlx::postgres::PgQueryResult) -> AppResult<()> {

@@ -675,6 +675,40 @@
 .template-actions { margin-top: 18px; justify-content: flex-end; }
 .template-actions .btn { font-size: 13px; padding: 9px 13px; }
 .template-actions .btn:disabled { opacity: .5; cursor: default; }
+.uniform.media-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+}
+.media-picker small:not(.plugin-error) { color: #a4a4b4; line-height: 1.45; }
+.media-choose {
+  position: relative;
+  justify-self: start;
+  overflow: hidden;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.media-choose:focus-within { outline: 2px solid var(--interactive-text); }
+.media-choose input[type=file] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.picker-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 5px 5px 10px;
+  border-radius: 9px;
+  background: var(--surface);
+}
+.picker-file span, .media-names { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.picker-file input { width: 100%; font-family: monospace; }
+.plugin-card small { overflow-wrap: anywhere; max-width: 100%; }
 @media (max-width: 959px) {
   .document-workspace { flex-direction: column; }
   .plugin-library {

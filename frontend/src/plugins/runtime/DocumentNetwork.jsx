@@ -85,7 +85,7 @@ export default function DocumentNetwork({ documentKey, source, onReady, onMenu, 
           event.preventDefault();
           setMenu({ x: event.clientX, y: event.clientY });
         }}>{fallback}</div>
-      ) : started && children(network, onMenu ?? setMenu)}
+      ) : started && children(network, onMenu ?? setMenu, origins.length > 0)}
       {menu && (
         <ContextPopup point={menu} className="msg-ctx-menu" close={() => setMenu(null)}>
           <button type="button" className="ctx-item view-control" onClick={() => {

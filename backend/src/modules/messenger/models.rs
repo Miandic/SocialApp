@@ -22,6 +22,9 @@ pub struct DeviceCiphertext {
 pub enum WsClientMessage {
     SendMessage {
         chat_id: Uuid,
+        request_id: Option<Uuid>,
+        #[serde(default)]
+        media_ids: Vec<Uuid>,
         #[serde(flatten)]
         payload: MessagePayload,
         message_type: Option<String>,
@@ -62,6 +65,10 @@ pub enum MessagePayload {
 #[derive(Debug, Serialize, Clone)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WsServerMessage {
+    MessageResult {
+        request_id: Uuid,
+        ok: bool,
+    },
     PluginLibraryChanged,
     TrustChanged,
     /// Incoming message for this specific device.

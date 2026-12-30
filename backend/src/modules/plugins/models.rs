@@ -20,6 +20,8 @@ pub struct Plugin {
     pub version_id: Option<Uuid>,
     pub version: Option<i32>,
     pub kind: Option<String>,
+    #[sqlx(json)]
+    pub uniforms: Vec<Value>,
     pub supports_quick_input: bool,
     pub is_default: bool,
     pub is_favorite: bool,

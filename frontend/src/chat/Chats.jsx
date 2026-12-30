@@ -85,7 +85,7 @@ function ChatItem({ chat, active, select }) {
   const last = chat.last_message;
   const count = active ? 0 : chat.unread_count;
   const preview = last
-    ? (chat.is_saved ? "" : last.sender_username + ": ") + previewText(last.content, last.message_type)
+    ? (chat.is_saved ? "" : last.sender_username + ": ") + previewText(last.content, last.message_type, chat.id)
     : chat.is_saved
       ? t("Notes and plugins")
       : t("No messages yet");

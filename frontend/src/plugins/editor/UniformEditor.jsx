@@ -1,6 +1,7 @@
 import { t } from "../../shared/i18n.js";
 import { useRef, useState } from "react";
-import { createUniform, isNumeric, maxUniforms, nameError, uniformTypes } from "../uniforms.js";
+import { createUniform, fileFilter, isMedia, isNumeric, maxUniforms, nameError, uniformTypes } from "../uniforms.js";
+import { MAX_FILES } from "../media/resources.js";
 
 function NumberSetting({ label, integer, value, change }) {
   return (
@@ -114,6 +115,31 @@ function EnumSettings({ field, update }) {
   );
 }
 
+function MediaSettings({ field, update }) {
+  return (
+    <>
+      <label className="uniform-boolean">
+        <input type="checkbox" checked={field.required} onChange={(e) => update({ required: e.target.checked })} />
+        {t("Required")}
+      </label>
+      <label className="uniform-boolean">
+        <input type="checkbox" checked={field.multiple}
+          onChange={({ target }) => update({ multiple: target.checked, maxCount: target.checked ? MAX_FILES : 1 })} />
+        {t("Multiple files")}
+      </label>
+      <label className="uniform-label">
+        {t("File types")}
+        <input type="text" value={field.accept} maxLength={1024} placeholder={fileFilter(field.type) || ".pdf, .txt"}
+          onChange={(event) => update({ accept: event.target.value })} />
+      </label>
+      <NumberSetting label={t("Bytes per file")} integer value={field.maxSize} change={(maxSize) => update({ maxSize })} />
+      {field.multiple && (
+        <NumberSetting label={t("Maximum files")} integer value={field.maxCount} change={(maxCount) => update({ maxCount })} />
+      )}
+    </>
+  );
+}
+
 function UniformForm({ fields, index, change, rename }) {
   const field = fields[index];
   const { type, name, label, initial } = field;
@@ -151,7 +177,9 @@ function UniformForm({ fields, index, change, rename }) {
         {t("Label")}
         <input value={label} onChange={(event) => update({ label: event.target.value })} />
       </label>
-      {isNumeric(type) ? (
+      {isMedia(type) ? (
+        <MediaSettings field={field} update={update} />
+      ) : isNumeric(type) ? (
         <NumericSettings field={field} update={update} />
       ) : type === "Enum" ? (
         <EnumSettings field={field} update={update} />

@@ -1,4 +1,70 @@
+interface PluginMediaInfo {
+  readonly ref: string;
+  readonly name: string;
+  readonly size: number;
+  readonly type: string;
+}
+
+type PluginResource = string | PluginMediaInfo;
+
+interface PluginMedia {
+  /** Файлы текущего документа.
+   * @example const [photo] = plugin.media.list()
+   */
+  list(): PluginMediaInfo[];
+  /** Принимает описание файла, UUID или строку media:UUID.
+   * @example const file = plugin.media.info(ref)
+   */
+  info(resource: PluginResource): PluginMediaInfo | null;
+  /** Возвращает содержимое файла.
+   * @example const text = await (await plugin.media.blob(file)).text()
+   */
+  blob(resource: PluginResource): Promise<Blob>;
+  /** Временный адрес для этого документа.
+   * @example image.src = await plugin.media.url(file)
+   */
+  url(resource: PluginResource): Promise<string>;
+  /** По нажатию предлагает выбрать файл для текущего запуска. При отмене возвращает null.
+   * @example const file = await plugin.media.pick({ accept: "image/*" })
+   */
+  pick(options?: { accept?: string }): Promise<File | null>;
+  /** По нажатию запрашивает подтверждение скачивания.
+   * @example await plugin.media.download(new Blob(["Привет"]), "hello.txt")
+   */
+  download(resource: PluginResource | Blob | File, name?: string): Promise<boolean>;
+}
+
+type ContainerMode = "inline" | "popup" | "expanded";
+interface ContainerSize {
+  width: number;
+  height: number;
+}
+interface PluginContainer {
+  /** Запросить размер в CSS-пикселях. Вызов без параметров возвращает автоматический размер. */
+  resize(size?: Partial<ContainerSize>): Promise<boolean>;
+  /** Открыть по нажатию пользователя рядом с элементом документа.
+   * @example await plugin.container.popup({ anchor: button, placement: "top", width: 240, height: 300 })
+   */
+  popup(options?: Partial<ContainerSize> & { anchor?: Element; placement?: "top" | "bottom" | "left" | "right" }): Promise<boolean>;
+  /** Развернуть поверх чата по нажатию пользователя. */
+  expand(size?: Partial<ContainerSize>): Promise<boolean>;
+  /** Вернуть документ на место, сохранив его состояние. */
+  restore(): Promise<boolean>;
+  getBounds(): Readonly<ContainerSize>;
+  getMode(): ContainerMode;
+  /** Возвращает функцию отписки. */
+  onResize(listener: (bounds: Readonly<ContainerSize>) => void): () => void;
+  /** Возвращает функцию отписки. */
+  onModeChange(listener: (mode: ContainerMode) => void): () => void;
+}
+
 interface PluginHost {
+  readonly media: PluginMedia;
+  readonly container: PluginContainer;
+  /** По нажатию запрашивает подтверждение перехода по HTTP(S) или внутренней ссылке.
+   * @example await plugin.openLink("https://example.org/")
+   */
+  openLink(url: string | URL): Promise<boolean>;
   /** Запрашивает разрешение на соединение через оболочку. Укажите адрес заранее в комментарии // @connect https://example.org
    * @example plugin.fetch("https://example.org/data").then(response => response.json())
    */

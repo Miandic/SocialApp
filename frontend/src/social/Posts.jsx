@@ -104,7 +104,7 @@ function PostCard({ post, detail, onDelete, username }) {
       </div>
       <div className="post-content" data-id={id}>
         {source ? (
-          <PublishedDocument source={source} title={t("Interactive post")} />
+          <PublishedDocument source={source} title={t("Interactive post")} documentKey={`post:${user.id}:${id}`} />
         ) : (
           <div className="post-body" onClick={detail ? undefined : open}>
             <PostText parts={parts} />

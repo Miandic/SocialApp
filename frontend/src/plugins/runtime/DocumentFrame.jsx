@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import DocumentNetwork from "./DocumentNetwork.jsx";
+import { guardLoops } from "./guardLoops.js";
 import { t } from "../../shared/i18n.js";
 import bootstrap from "./frame.html?raw";
 import runtime from "./plugin-api.js?bundle";
@@ -37,8 +39,19 @@ function useFrameScale(viewport, density) {
   return scale;
 }
 
-export default function DocumentFrame({
+export default function DocumentFrame(props) {
+  // Published documents, preview revisions and template samples each key the
+  // frame by their snapshot. React may update the title without replacing it.
+  return (
+    <DocumentNetwork {...props}>
+      {(network, menu) => <Sandbox {...props} network={network} onMenu={menu} />}
+    </DocumentNetwork>
+  );
+}
+
+function Sandbox({
   source,
+  network,
   title = t("Interactive message"),
   onMenu,
   onReady,
@@ -51,19 +64,32 @@ export default function DocumentFrame({
   const [error, setError] = useState("");
   const channel = useRef(null);
 
-  useEffect(() => () => channel.current?.close(), []);
+  const lastBeat = useRef(0);
+  const watchdog = useRef(null);
+  useLayoutEffect(() => {
+    function resume() {
+      lastBeat.current = performance.now();
+    }
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      document.removeEventListener("visibilitychange", resume);
+      clearInterval(watchdog.current);
+      channel.current?.close();
+    };
+  }, []);
 
   function start(event) {
     function fail(message, line, column) {
+      clearInterval(watchdog.current);
       channel.current?.close();
+      network.close();
+      setError(message);
       if (onError) onError({ message, line, column });
-      else setError(message);
     }
 
     // A second load indicates navigation. Never resend private content to a new document.
     if (channel.current) {
       const message = t("Navigation from a document is blocked");
-      setError(message);
       fail(message);
       return;
     }
@@ -71,8 +97,25 @@ export default function DocumentFrame({
     channel.current = port1;
     const frame = event.currentTarget;
     let ready = false;
+    lastBeat.current = performance.now();
+    let windowStart = lastBeat.current;
+    let events = 0;
+    watchdog.current = setInterval(() => {
+      const now = performance.now();
+      if (!document.hidden && now - lastBeat.current > 10000) fail(t("Script time limit exceeded"));
+    }, 2000);
     port1.onmessage = ({ data }) => {
-      if (onMenu && data?.type === "contextmenu") {
+      const now = performance.now();
+      if (now - windowStart >= 1000) {
+        windowStart = now;
+        events = 0;
+      }
+      if (++events > 240) return fail(t("Too many document events"));
+      if (data?.type === "heartbeat") {
+        lastBeat.current = now;
+      } else if (data?.type === "fetch" || data?.type === "abort") {
+        network.handle(data, reply => port1.postMessage(reply, reply.body ? [reply.body] : []));
+      } else if (onMenu && data?.type === "contextmenu") {
         const { x, y } = data;
         const rect = viewport.current?.getBoundingClientRect();
         if (!rect) return;
@@ -96,7 +139,15 @@ export default function DocumentFrame({
         }
       }
     };
-    const { html, css, js } = source;
+    const { html, css } = source;
+    let js;
+    try {
+      js = guardLoops(source.js, t("Script time limit exceeded"));
+    } catch (error) {
+      port2.close();
+      fail(error.message, error.loc?.line, error.loc && error.loc.column + 1);
+      return;
+    }
     frame.contentWindow.postMessage(
       { html, css, js, runtime, menu: Boolean(onMenu), scriptError: t("JavaScript error") },
       "*",

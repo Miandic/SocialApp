@@ -1,4 +1,8 @@
 interface PluginHost {
+  /** Запрашивает разрешение на соединение через оболочку. Укажите адрес заранее в комментарии // @connect https://example.org
+   * @example plugin.fetch("https://example.org/data").then(response => response.json())
+   */
+  fetch(url: string | URL, options?: Pick<RequestInit, "method" | "headers" | "body" | "signal">): Promise<Response>;
   /** Выполняет код для отдельной вставки и возвращает результат обработчика.
    * @example plugin.run("card", plugin => plugin.id("play"))
    */

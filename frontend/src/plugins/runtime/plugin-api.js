@@ -1,5 +1,8 @@
 import { scopeAttribute, scopeCSS, scopeSelector } from "../scope/css.js";
 import { localNames, owner } from "../scope/names.js";
+import { createFetch } from "./plugin-fetch.js";
+
+const fetch = createFetch(document.currentScript.hostPort);
 
 // The runtime is bundled once into the sandbox. Nested runs occur when a user
 // saves a composed message as a new template and applies it again.
@@ -50,6 +53,7 @@ function run(key, execute, parent) {
 
   return execute(
     Object.freeze({
+      fetch,
       id: (name) => names.qualify(String(name)),
       className: (tokens) => names.attribute("class", String(tokens)),
       getElementById: (name) => document.getElementById(names.qualify(String(name))),
@@ -63,4 +67,4 @@ function run(key, execute, parent) {
   );
 }
 
-Object.defineProperty(globalThis, "plugin", { value: Object.freeze({ run }) });
+Object.defineProperty(globalThis, "plugin", { value: Object.freeze({ run, fetch }) });

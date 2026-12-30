@@ -43,6 +43,11 @@ function ContextMenu({ menu, mine, close, onEdit, onDelete }) {
           <button type="button" className="ctx-item view-control" onClick={() => run(menu.plugin.toggle)}>
             {menu.plugin.collapsed ? t("Show") : t("Collapse")}
           </button>
+          {menu.plugin.activity && (
+            <button type="button" className="ctx-item view-control" onClick={() => run(menu.plugin.activity)}>
+              {t("Network activity")}
+            </button>
+          )}
         </>
       )}
       {mine && (
@@ -62,12 +67,13 @@ function ContextMenu({ menu, mine, close, onEdit, onDelete }) {
 function Message({ msg, previous, mine, status, openMenu, saved }) {
   const { navigate, chat } = useSession();
   const [collapsed, setCollapsed] = useState(false);
+  const activity = useRef(null);
   const interactive = msg.message_type === "interactive";
   const source = useMemo(() => (interactive ? readDocument(msg.content) : null), [interactive, msg.content]);
   const canRun = saved && mine && source;
   function showMenu(point) {
     if (!point) return openMenu(null);
-    const plugin = canRun ? { source, collapsed, toggle: () => setCollapsed((value) => !value) } : null;
+    const plugin = canRun ? { source, collapsed, activity: activity.current, toggle: () => setCollapsed(value => !value) } : null;
     openMenu({ message: msg, ...point, plugin });
   }
   const grouped =
@@ -103,7 +109,8 @@ function Message({ msg, previous, mine, status, openMenu, saved }) {
               ? t("This device has no copy of this message.")
               : t("Confirm this device to receive encrypted messages.")
           ) : canRun && !collapsed ? (
-            <PublishedDocument source={source} onMenu={showMenu} />
+            <PublishedDocument source={source} onMenu={showMenu} activityRef={activity}
+              documentKey={`message:${msg.sender_id}:${msg.id}`} />
           ) : interactive ? (
             source?.preview || t("Interactive message unavailable")
           ) : (

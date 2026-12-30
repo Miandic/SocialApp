@@ -39,6 +39,7 @@
         if (event.source !== parent || !event.ports[0]) return;
         window.removeEventListener("message", initialize);
         const port = event.ports[0];
+        setInterval(() => port.postMessage({ type: "heartbeat" }), 1500);
         const { html, css, js, runtime, menu, scriptError } = event.data;
         // Chrome may omit contextmenu on a held button. Recognize the same
         // gesture for native touches and for the scaled viewport fallback.
@@ -68,6 +69,7 @@
         const contacts = new Map();
         port.onmessage = ({ data }) => {
           const { type, pointerId, pointerType, isPrimary, x, y } = data;
+          if (type === "fetchResult") return;
           if (menu && pointerType === "touch" && isPrimary && type !== "click") touch(type, x, y);
           const target = contacts.get(pointerId) ?? (type !== "pointercancel" && document.elementFromPoint(x, y));
           if (type === "pointerup" || type === "pointercancel") contacts.delete(pointerId);
@@ -133,8 +135,10 @@
         document.addEventListener("submit", (event) => event.preventDefault(), true);
         try {
           const api = document.createElement("script");
+          api.hostPort = port;
           api.textContent = runtime;
           document.head.append(api);
+          delete api.hostPort;
           api.remove();
           const template = document.createElement("template");
           template.innerHTML = html;

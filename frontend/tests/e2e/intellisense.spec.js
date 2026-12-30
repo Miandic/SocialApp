@@ -74,7 +74,7 @@ test("the JS worker is lazy, distinguishes root from instance and reports non-bl
   expect(workers()).toHaveLength(0);
   await tab(page, "JavaScript").click();
   await page.keyboard.type("plugin.");
-  await expect(options(page)).toHaveText(["run"]);
+  await expect(options(page)).toHaveText(["fetch", "run"]);
   expect(workers()).toHaveLength(1);
   await suggest(page, 'plugin.run("one", (plugin) => { plugin.', "getElementById");
   await suggest(page, "const settings = {colorMode: 1}; settings.col", "colorMode");

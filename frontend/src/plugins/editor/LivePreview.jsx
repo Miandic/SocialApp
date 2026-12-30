@@ -2,7 +2,7 @@ import { t } from "../../shared/i18n.js";
 import { useLayoutEffect, useRef, useState } from "react";
 import IssueText from "../IssueText.jsx";
 import DocumentFrame from "../runtime/DocumentFrame.jsx";
-import { tabs } from "./SourceEditor.jsx";
+import { tabs } from "./SourceTabs.jsx";
 
 export default function LivePreview({ checked, issue, onError, close }) {
   // Keep the interactive frame mounted until its replacement has started successfully.

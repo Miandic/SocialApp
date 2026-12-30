@@ -1,7 +1,6 @@
 import { t } from "../shared/i18n.js";
 import { useState } from "react";
 import { devices } from "../api.js";
-import { decryptMessage, storeHistorySnapshot } from "../crypto.js";
 import { shareHistory } from "../chat/messages.js";
 import { useSession, useTask } from "../shared/hooks.js";
 
@@ -71,14 +70,14 @@ function DownloadHistory() {
       if (!pkg) throw new Error(t("History package not found. It may have expired."));
       const bundles = await devices.getUserBundles(user.id);
       const sender = bundles.find((b) => b.device_id === pkg.sender_device_id);
-      const json = await decryptMessage(
+      const json = await chat.keys.decryptMessage(
         pkg.ciphertext,
         pkg.nonce,
         pkg.sender_device_id,
         sender?.identity_key,
       );
       chat.client.signal.throwIfAborted();
-      await storeHistorySnapshot(JSON.parse(json));
+      await chat.keys.storeHistorySnapshot(JSON.parse(json));
       await devices.deleteHistoryPackage(chat.device.id);
       setDone(true);
       chat.refreshHistory();

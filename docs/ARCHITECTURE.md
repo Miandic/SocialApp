@@ -616,7 +616,7 @@ notifications — list, markRead, markAllRead, unreadCount
 
 ### `crypto.js`
 
-Хранит ключи и данные веб-устройства в IndexedDB (`diffract-crypto`). Для шифрования сообщений использует X25519, HKDF и AES-GCM. Нативный клиент хранит ключи и историю отдельно.
+Для каждого аккаунта в профиле браузера создаётся отдельная база IndexedDB `diffract-crypto:<userId>`. В ней лежат ключи, идентификаторы устройства, сессии и перенесённая история. Кэш в памяти принадлежит текущему аккаунту. Выход сохраняет данные на диске для следующего входа. Приложение не импортирует автоматически старую общую базу `diffract-crypto`. Для шифрования сообщений используются X25519, HKDF и AES-GCM. Нативный клиент хранит ключи и историю отдельно.
 
 ### `main.jsx` и `App.jsx`
 
@@ -676,10 +676,11 @@ CSS-переменные в `:root`:
 [Модуль локализации](../frontend/src/shared/i18n.js) выбирает русский или английский язык по настройкам браузера. Выбор из профиля сохраняется в `localStorage` под ключом `diffract:language`. Функция `t` принимает английскую строку интерфейса и именованные параметры. Переводы сгруппированы в `chat.ru.js`, `editor.ru.js` и `social.ru.js`. Имена и содержимое пользовательских плагинов сохраняются как есть.
 
 1. [Composer](../frontend/src/composer/Composer.jsx) управляет полем ввода. Лента и чат независимо хранят свои черновики и получают от редактора `{ content }` или `{ document }`. [editor.js](../frontend/src/composer/editor.js) работает с выделением и эмодзи в `contenteditable`. При переходе к коду исходное поле остаётся смонтированным, поэтому отмена возвращает пользователя к исходному тексту.
-2. В «Избранном» и ленте [DocumentComposer](../frontend/src/plugins/editor/DocumentComposer.jsx) объединяет библиотеку, вкладки CodeMirror, проверку и предпросмотр. [SourceEditor](../frontend/src/plugins/editor/SourceEditor.jsx) хранит отдельные буферы и историю правок. При открытии JS [Web Worker](../frontend/src/plugins/editor/javascript.worker.js) анализирует текущий код через TypeScript Language Service с декларациями DOM и [plugin.d.ts](../frontend/src/plugins/editor/plugin.d.ts). Предупреждения о типах не блокируют отправку.
+2. В «Избранном», личных чатах и ленте [DocumentComposer](../frontend/src/plugins/editor/DocumentComposer.jsx) объединяет библиотеку, вкладки CodeMirror, проверку и предпросмотр. [SourceEditor](../frontend/src/plugins/editor/SourceEditor.jsx) хранит отдельные буферы и историю правок. При открытии JS [Web Worker](../frontend/src/plugins/editor/javascript.worker.js) анализирует текущий код через TypeScript Language Service с декларациями DOM и [plugin.d.ts](../frontend/src/plugins/editor/plugin.d.ts). Предупреждения о типах не блокируют отправку.
 3. [Адаптер чата](../frontend/src/chat/composer/Composer.jsx) вызывает `client.publish`. Для интерактивного сообщения сериализованный документ вместе с превью защищён тем же режимом шифрования, что и текст. В личных и групповых чатах сохранился ввод обычных сообщений и чтение старых форматов через [MessageContent](../frontend/src/chat/content/MessageContent.jsx).
 4. [Адаптер постов](../frontend/src/social/Posts.jsx) отправляет текст или объект документа в `POST /api/posts`. После успешной публикации он обновляет ленту. Пост, включая его исходники, доступен читателям через API. Ограничение запуска кода в браузере не скрывает содержимое поста.
-5. [PublishedDocument](../frontend/src/plugins/runtime/PublishedDocument.jsx) запускает собственные документы в «Избранном» и постах, останавливает их за пределами видимой области и позволяет перезапустить после ошибки. Все вставки одного документа используют один изолированный фрейм. Для чужих постов и неизвестных версий клиент показывает текстовое представление без запуска кода.
+5. [PublishedDocument](../frontend/src/plugins/runtime/PublishedDocument.jsx) использует [правила автозапуска](../frontend/src/shared/useTrust.js) для чужих сообщений и постов. [Статическое превью](../frontend/src/plugins/runtime/DocumentPreview.jsx) показывает разметку без пользовательского JavaScript. Исполняемый фрейм выгружается при выходе из видимой области и по явной команде пользователя. Неизвестные версии отображаются как текст.
+6. [API доверия](../backend/src/modules/trust.rs) возвращает режимы для сообщений и публикаций, а также список доверенных авторов. После изменения сервер рассылает событие trust_changed только устройствам текущего пользователя. [Сетевые разрешения](CONTAINER_SECURITY.md) остаются локальными.
 
 ### Работа с DOM
 

@@ -63,6 +63,7 @@ pub enum MessagePayload {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WsServerMessage {
     PluginLibraryChanged,
+    TrustChanged,
     /// Incoming message for this specific device.
     NewMessage {
         id: Uuid,

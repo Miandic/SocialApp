@@ -40,6 +40,7 @@ function useFrameScale(viewport, density) {
 }
 
 export default function DocumentFrame(props) {
+  if (props.previewOnly) return <Sandbox {...props} />;
   // Published documents, preview revisions and template samples each key the
   // frame by their snapshot. React may update the title without replacing it.
   return (
@@ -56,6 +57,8 @@ function Sandbox({
   onMenu,
   onReady,
   onError,
+  previewOnly,
+  onHandlers,
 }) {
   const [height, setHeight] = useState(42);
   const viewport = useRef(null);
@@ -82,7 +85,7 @@ function Sandbox({
     function fail(message, line, column) {
       clearInterval(watchdog.current);
       channel.current?.close();
-      network.close();
+      network?.close();
       setError(message);
       if (onError) onError({ message, line, column });
     }
@@ -113,7 +116,9 @@ function Sandbox({
       if (++events > 240) return fail(t("Too many document events"));
       if (data?.type === "heartbeat") {
         lastBeat.current = now;
-      } else if (data?.type === "fetch" || data?.type === "abort") {
+      } else if (previewOnly && data?.type === "handlers") {
+        onHandlers?.();
+      } else if (network && (data?.type === "fetch" || data?.type === "abort")) {
         network.handle(data, reply => port1.postMessage(reply, reply.body ? [reply.body] : []));
       } else if (onMenu && data?.type === "contextmenu") {
         const { x, y } = data;
@@ -131,6 +136,7 @@ function Sandbox({
           Number.isSafeInteger(data.column) && data.column > 0 ? data.column : undefined,
         );
       } else if (Number.isFinite(data?.height)) {
+        if (previewOnly && data.empty) return fail(t("Interactive message"));
         setDensity(window.devicePixelRatio);
         setHeight(Math.max(36, Math.min(380, data.height)));
         if (!ready) {
@@ -140,6 +146,10 @@ function Sandbox({
       }
     };
     const { html, css } = source;
+    if (previewOnly) {
+      frame.contentWindow.postMessage({ html, css, previewOnly: true }, "*", [port2]);
+      return;
+    }
     let js;
     try {
       js = guardLoops(source.js, t("Script time limit exceeded"));
@@ -161,7 +171,7 @@ function Sandbox({
   // distinguish clicks from scrolling, and keep native input everywhere else.
   const scaled = scale !== null && scale !== 1;
   function forwardInput(event) {
-    if (!event.isTrusted || !scaled) return;
+    if (previewOnly || !event.isTrusted || !scaled) return;
     const { type, pointerId, pointerType, isPrimary, button, buttons, pressure, detail } = event.nativeEvent;
     const rect = viewport.current.getBoundingClientRect();
     const x = event.clientX - rect.left;
@@ -197,11 +207,13 @@ function Sandbox({
           className="plugin-frame"
           title={title}
           sandbox="allow-scripts"
+          inert={previewOnly}
+          tabIndex={previewOnly ? -1 : undefined}
           allow={denied}
           referrerPolicy="no-referrer"
           src={frameUrl}
           onLoad={start}
-          style={{ width: extent, height: extent, pointerEvents: scaled ? "none" : undefined }}
+          style={{ width: extent, height: extent, pointerEvents: scaled || previewOnly ? "none" : undefined }}
         />
       )}
     </div>

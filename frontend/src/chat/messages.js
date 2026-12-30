@@ -1,22 +1,21 @@
 import { t } from "../shared/i18n.js";
 import { devices, messenger } from "../api.js";
-import { decryptMessage, encryptForDevices, loadHistorySnapshot, preloadSession } from "../crypto.js";
 
 const LOCKED = "🔒 [encrypted]";
 const BUNDLE_TTL = 60_000;
 
-export async function decodeMessage(message) {
+export async function decodeMessage(message, keys) {
   const { sender_device_id: id, encrypted_content: content, nonce } = message;
   if (content === "e2ee" && !nonce) return { ...message, content: LOCKED, missingCopy: true };
   if (!id || !nonce) return { ...message, content };
   try {
-    return { ...message, content: await decryptMessage(content, nonce, id, message.sender_identity_key) };
+    return { ...message, content: await keys.decryptMessage(content, nonce, id, message.sender_identity_key) };
   } catch {
     // Older history entries do not include the sender's public key.
     try {
       const bundles = await devices.getUserBundles(message.sender_id);
       const key = bundles.find((bundle) => bundle.device_id === id)?.identity_key;
-      if (key) return { ...message, content: await decryptMessage(content, nonce, id, key) };
+      if (key) return { ...message, content: await keys.decryptMessage(content, nonce, id, key) };
     } catch {
       /* An unavailable device shouldn't hide the rest of the history. */
     }
@@ -36,7 +35,7 @@ export function mergeMessages(history, live, removed = new Set()) {
   return [...byId.values()].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
 }
 
-export function messageStore(device, send) {
+export function messageStore(device, keys, send) {
   const cache = new Map();
 
   async function getBundles(chat) {
@@ -44,7 +43,7 @@ export function messageStore(device, send) {
     if (entry && Date.now() - entry.time < BUNDLE_TTL) return entry.bundles;
     const users = [...new Set(chat.members.map((m) => m.user_id))];
     const bundles = (await Promise.all(users.map(devices.getUserBundles))).flat();
-    await Promise.all(bundles.map((b) => preloadSession(b.device_id, b.identity_key)));
+    await Promise.all(bundles.map((b) => keys.preloadSession(b.device_id, b.identity_key)));
     cache.set(chat.id, { time: Date.now(), bundles });
     return bundles;
   }
@@ -54,9 +53,9 @@ export function messageStore(device, send) {
     const ids = [...new Set([device.historyId, device.id].filter(Boolean))];
     if (device.plain) ids.push(null);
     const pages = await Promise.all(ids.map((id) => messenger.getMessages(chat.id, id)));
-    const snapshot = device.plain ? null : await loadHistorySnapshot();
+    const snapshot = device.plain ? null : await keys.loadHistorySnapshot();
     const archived = snapshot?.chats?.[chat.id] ?? [];
-    const messages = await Promise.all(pages.flatMap((page) => page.reverse().map(decodeMessage)));
+    const messages = await Promise.all(pages.flatMap((page) => page.reverse().map(entry => decodeMessage(entry, keys))));
     return mergeMessages(archived, messages);
   }
 
@@ -69,7 +68,7 @@ export function messageStore(device, send) {
       const bundles = await getBundles(chat);
       if (!bundles.length)
         throw new Error(t("Cannot send: encryption keys not loaded. Try reopening the chat."));
-      msg.device_ciphertexts = await encryptForDevices(content, bundles);
+      msg.device_ciphertexts = await keys.encryptForDevices(content, bundles);
     }
     send(msg);
   }
@@ -103,7 +102,7 @@ export async function shareHistory(userId, client, recipientId) {
         created_at,
       }));
   }
-  const [encrypted] = await encryptForDevices(JSON.stringify(snapshot), [recipient]);
+  const [encrypted] = await client.keys.encryptForDevices(JSON.stringify(snapshot), [recipient]);
   await devices.sendHistoryPackage({
     sender_device_id: client.device.id,
     recipient_device_id: recipientId,

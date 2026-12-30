@@ -1,7 +1,8 @@
 import { locale, t } from "../shared/i18n.js";
 import { useDraft } from "../composer/useDraft.js";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import ContextPopup from "../shared/ContextPopup.jsx";
+import DocumentMenu from "../plugins/DocumentMenu.jsx";
+import TrustBanner from "./TrustBanner.jsx";
 import { readDocument } from "../plugins/document.js";
 import PublishedDocument from "../plugins/runtime/PublishedDocument.jsx";
 import { useSession } from "../shared/hooks.js";
@@ -10,71 +11,14 @@ import Composer from "./composer/Composer.jsx";
 import MessageContent from "./content/MessageContent.jsx";
 import { previewText } from "./content/parse.js";
 
-function ContextMenu({ menu, mine, close, onEdit, onDelete }) {
-  const { toast } = useSession();
-
-  function run(action) {
-    close();
-    action();
-  }
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(previewText(menu.message.content, menu.message.message_type));
-    } catch {
-      toast(t("Unable to copy text"));
-    }
-  }
-
-  return (
-    <ContextPopup id="msg-ctx-menu" className="msg-ctx-menu" point={menu} close={close}>
-      <button type="button" className="ctx-item view-control" data-action="copy" onClick={() => run(copy)}>
-        {t("Copy text")}
-      </button>
-      {menu.plugin && (
-        <>
-          <button
-            type="button"
-            className="ctx-item view-control"
-            onClick={() => run(() => onEdit(menu.plugin.source))}
-          >
-            {t("Edit a copy")}
-          </button>
-          <button type="button" className="ctx-item view-control" onClick={() => run(menu.plugin.toggle)}>
-            {menu.plugin.collapsed ? t("Show") : t("Collapse")}
-          </button>
-          {menu.plugin.activity && (
-            <button type="button" className="ctx-item view-control" onClick={() => run(menu.plugin.activity)}>
-              {t("Network activity")}
-            </button>
-          )}
-        </>
-      )}
-      {mine && (
-        <button
-          type="button"
-          className="ctx-item ctx-danger view-control"
-          data-action="delete"
-          onClick={() => run(() => onDelete(menu.message.id))}
-        >
-          {t("Delete for everyone")}
-        </button>
-      )}
-    </ContextPopup>
-  );
-}
-
-function Message({ msg, previous, mine, status, openMenu, saved }) {
-  const { navigate, chat } = useSession();
-  const [collapsed, setCollapsed] = useState(false);
-  const activity = useRef(null);
+function Message({ msg, previous, mine, status, openMenu, group, stopped }) {
+  const { navigate, chat, user, trust } = useSession();
+  const actions = useRef(null);
   const interactive = msg.message_type === "interactive";
   const source = useMemo(() => (interactive ? readDocument(msg.content) : null), [interactive, msg.content]);
-  const canRun = saved && mine && source;
+  const supported = !group && source && !msg.missingCopy;
   function showMenu(point) {
-    if (!point) return openMenu(null);
-    const plugin = canRun ? { source, collapsed, activity: activity.current, toggle: () => setCollapsed(value => !value) } : null;
-    openMenu({ message: msg, ...point, plugin });
+    openMenu(point && { message: msg, ...point, source: supported ? source : null, actions: actions.current });
   }
   const grouped =
     previous &&
@@ -108,9 +52,15 @@ function Message({ msg, previous, mine, status, openMenu, saved }) {
             chat.device?.verified
               ? t("This device has no copy of this message.")
               : t("Confirm this device to receive encrypted messages.")
-          ) : canRun && !collapsed ? (
-            <PublishedDocument source={source} onMenu={showMenu} activityRef={activity}
-              documentKey={`message:${msg.sender_id}:${msg.id}`} />
+          ) : supported ? (
+            <PublishedDocument
+              source={source}
+              autoRun={trust.canRun("messages", msg.sender_id)}
+              onMenu={showMenu}
+              actionsRef={actions}
+              stopped={stopped}
+              documentKey={`message:${user.id}:${msg.id}`}
+            />
           ) : interactive ? (
             source?.preview || t("Interactive message unavailable")
           ) : (
@@ -129,16 +79,20 @@ function Message({ msg, previous, mine, status, openMenu, saved }) {
 export default function Conversation({ chat, client, revision, back }) {
   const { user, navigate, toast } = useSession();
   const [menu, setMenu] = useState(null);
+  // Reloading history on reconnect remounts messages within the same conversation.
+  const [stopped] = useState(() => new Set());
   const composer = useDraft(chat.id);
   const list = useRef(null);
   const { entries, error, loading, receipts, typing } = useHistory(chat, client, revision);
   const { mine, read } = readPositions(entries, chat.members, receipts, user.id);
   const lastId = entries.at(-1)?.id;
 
-  function edit(source) {
-    if (composer.draft) return toast(t("Close the current draft first"));
-    const end = source.html.length;
-    composer.setDraft({ source, range: { from: end, to: end } });
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(previewText(menu.message.content, menu.message.message_type));
+    } catch {
+      toast(t("Unable to copy text"));
+    }
   }
 
   useLayoutEffect(() => {
@@ -181,6 +135,7 @@ export default function Conversation({ chat, client, revision, back }) {
           </span>
         )}
       </div>
+      <TrustBanner chat={chat} />
       <div className="chat-messages" id="chat-messages" ref={list}>
         {error ? (
           <div className="error-msg">{error.message || t("Failed to load messages")}</div>
@@ -200,7 +155,8 @@ export default function Conversation({ chat, client, revision, back }) {
               msg={msg}
               previous={entries[i - 1]}
               openMenu={setMenu}
-              saved={chat.is_saved}
+              group={chat.is_group}
+              stopped={stopped}
               mine={msg.sender_id === user.id}
               status={i === read ? "visible read" : i === mine ? "visible" : ""}
             />
@@ -212,18 +168,19 @@ export default function Conversation({ chat, client, revision, back }) {
       </div>
       <Composer disabled={loading || !!error} chat={chat} client={client} {...composer} />
       {menu && (
-        <ContextMenu
+        <DocumentMenu
+          id="msg-ctx-menu"
           menu={menu}
           close={() => setMenu(null)}
-          mine={menu.message.sender_id === user.id}
-          onEdit={edit}
-          onDelete={(id) => {
+          onCopy={copy}
+          onEdit={composer.editCopy}
+          onDelete={menu.message.sender_id === user.id && (() => {
             try {
-              client.send({ type: "delete_message", chat_id: chat.id, message_id: id });
+              client.send({ type: "delete_message", chat_id: chat.id, message_id: menu.message.id });
             } catch (err) {
               toast(err.message);
             }
-          }}
+          })}
         />
       )}
     </>

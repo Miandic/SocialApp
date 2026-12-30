@@ -7,4 +7,5 @@ pub mod notifications;
 pub mod plugins;
 pub mod posts;
 pub mod search;
+pub mod trust;
 pub mod users;

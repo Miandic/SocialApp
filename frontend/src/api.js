@@ -125,6 +125,12 @@ export const users = {
   following: (username, params = "") => request("GET", `/users/${username}/following?${params}`),
 };
 
+export const trust = {
+  get: () => request("GET", "/trust"),
+  update: (settings) => request("PATCH", "/trust", settings),
+  setAuthor: (id, trusted) => request(trusted ? "PUT" : "DELETE", `/trust/authors/${encodeURIComponent(id)}`),
+};
+
 // ─── Posts ───
 export const posts = {
   create: (data) => request("POST", "/posts", data),

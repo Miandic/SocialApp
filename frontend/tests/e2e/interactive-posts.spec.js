@@ -10,7 +10,7 @@ async function setSource(page, tab, text) {
   await page.keyboard.insertText(text);
 }
 
-test("the author can combine plugins and publish a self-contained snapshot, readers only get static previews", async ({ app }) => {
+test("a combined snapshot gives readers an inert preview and a fresh instance on Run", async ({ app }) => {
   const owner = await app.createAccount("post_doc");
   const writer = await app.newPage(owner, { viewport: { width: 1440, height: 900 } });
   const reader = await app.newPage(await app.createAccount("post_reader"));
@@ -52,8 +52,10 @@ test("the author can combine plugins and publish a self-contained snapshot, read
   await expect(frame.locator("b")).toHaveText("0");
 
   async function expectStaticPreview() {
-    await expect(post(reader).locator(".post-content")).toHaveText(payload.document.preview);
-    await expect(post(reader).locator("iframe")).toHaveCount(0);
+    const preview = post(reader).frameLocator("iframe[inert]");
+    await expect(preview.locator("body")).toContainText("Try again");
+    await expect(preview.locator("b")).toHaveText("0");
+    await expect(button(post(reader), "Run")).toBeVisible();
   }
   await reader.reload();
   await expectStaticPreview();
@@ -63,6 +65,65 @@ test("the author can combine plugins and publish a self-contained snapshot, read
   await expect(button(post(reader), "Unlike (1)")).toBeVisible();
   await post(reader).getByRole("button", { name: /View post/ }).click();
   await expectStaticPreview();
+  await button(post(reader), "Run").click();
+  const running = post(reader).frameLocator("iframe:not([inert])");
+  await running.locator("button").click();
+  await expect(running.locator("b")).toHaveText("1");
+  await running.locator("button").click({ button: "right" });
+  await button(reader, "Stop execution").click();
+  await expectStaticPreview();
+});
+
+test("phone previews block inline handlers and external resources, holding Run opens the menu", async ({ app }) => {
+  const author = await app.createAccount("markup");
+  const writer = await app.newPage(author);
+  const token = await writer.evaluate(() => localStorage.getItem("access_token"));
+  const reader = await app.newPage(await app.createAccount("viewer"), {
+    viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+  });
+  const requests = [];
+  await reader.route("https://blocked.test/**", route => {
+    requests.push(route.request().url());
+    return route.abort();
+  });
+  for (const html of [
+    '<strong title=" one=1">Static one=1</strong>',
+    '<strong>Ready</strong><img src="https://blocked.test/image" onerror="document.querySelector(\'strong\').textContent=\'Running\'">',
+  ]) {
+    const response = await writer.request.post("/api/posts", {
+      headers: { Authorization: "Bearer " + token },
+      data: { document: {
+        version: 1, html, css: "strong { color: lime; background-image: url(https://blocked.test/style) }",
+        js: "", preview: "Fallback",
+      } },
+    });
+    expect(response.status()).toBe(200);
+  }
+  await reader.goto("/#/users/" + author.username);
+  const first = post(reader).first();
+  const second = post(reader).last();
+  const preview = first.frameLocator("iframe[inert]");
+  await expect(preview.locator("strong")).toHaveText("Ready");
+  await expect(preview.locator("img")).not.toHaveAttribute("onerror");
+  const text = second.frameLocator("iframe[inert]").locator("strong");
+  await expect(text).toHaveText("Static one=1");
+  await expect(text).toHaveCSS("color", "rgb(0, 255, 0)");
+  await expect(button(second, "Run")).toHaveCount(0);
+  const run = button(first, "Run");
+  await expect(run).toBeInViewport();
+  const { x, y, width, height } = await run.boundingBox();
+  const session = await reader.context().newCDPSession(reader);
+  await session.send("Input.dispatchTouchEvent", {
+    type: "touchStart", touchPoints: [{ x: x + width / 2, y: y + height / 2 }],
+  });
+  await expect(button(reader, "Source code")).toBeInViewport();
+  await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await reader.keyboard.press("Escape");
+  await expect(preview.locator("strong")).toHaveText("Ready");
+  expect(requests).toEqual([]);
+  await run.tap();
+  await expect(first.frameLocator("iframe:not([inert])").locator("strong")).toHaveText("Running");
+  expect(requests).toEqual([]);
 });
 
 test("source edits survive a failed publish and a runtime failure can be restarted", async ({ app }) => {

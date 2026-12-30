@@ -6,14 +6,24 @@ import { posts } from "../api.js";
 import Composer from "../composer/Composer.jsx";
 import { readDocument } from "../plugins/document.js";
 import PublishedDocument from "../plugins/runtime/PublishedDocument.jsx";
+import DocumentMenu from "../plugins/DocumentMenu.jsx";
 import Avatar from "../shared/Avatar.jsx";
 import { Text } from "../shared/Emoji.jsx";
 import { readLink, splitAppLinks } from "../shared/links.js";
 import { useResource, useSession, useTask } from "../shared/hooks.js";
 
-function PostComposer({ onPublish }) {
+function usePostDraft() {
   const composer = useDraft();
+  const { navigate } = useSession();
+  function edit(source) {
+    if (!composer.editCopy(source)) return;
+    if (composer.slot.field) window.scrollTo(0, 0);
+    else navigate("feed");
+  }
+  return { composer, edit };
+}
 
+function PostComposer({ onPublish, composer }) {
   async function publish(body) {
     await posts.create(body);
     onPublish();
@@ -22,9 +32,8 @@ function PostComposer({ onPublish }) {
   return <Composer post {...composer} send={publish} />;
 }
 
-function postBody(post, mine) {
-  // Only the author's own supported documents may start a sandbox.
-  const source = mine && readDocument(post.document);
+function postBody(post) {
+  const source = readDocument(post.document);
   if (!source) return { parts: splitAppLinks(post.content) };
 
   // A text-only plugin can contain app links that need the host's router.
@@ -51,11 +60,13 @@ function PostText({ parts }) {
   });
 }
 
-function PostCard({ post, detail, onDelete, username }) {
-  const { user, navigate } = useSession();
+function PostCard({ post, detail, onDelete, onEdit, username }) {
+  const { user, navigate, trust } = useSession();
+  const actions = useRef(null);
+  const [menu, setMenu] = useState(null);
   const { author, id } = post;
   const mine = author.id === user.id;
-  const { source, parts } = useMemo(() => postBody(post, mine), [post, mine]);
+  const { source, parts } = useMemo(() => postBody(post), [post]);
   const authorName = author.display_name || author.username;
   const { busy, run, error } = useTask();
   // A refresh started before this mutation may arrive after it completes.
@@ -104,13 +115,21 @@ function PostCard({ post, detail, onDelete, username }) {
       </div>
       <div className="post-content" data-id={id}>
         {source ? (
-          <PublishedDocument source={source} title={t("Interactive post")} documentKey={`post:${user.id}:${id}`} />
+          <PublishedDocument
+            source={source}
+            title={t("Interactive post")}
+            documentKey={`post:${user.id}:${id}`}
+            autoRun={trust.canRun("posts", author.id)}
+            actionsRef={actions}
+            onMenu={(point) => setMenu(point && { ...point, source, actions: actions.current })}
+          />
         ) : (
           <div className="post-body" onClick={detail ? undefined : open}>
             <PostText parts={parts} />
           </div>
         )}
       </div>
+      {menu && <DocumentMenu menu={menu} close={() => setMenu(null)} onEdit={onEdit} />}
       {post.media_urls?.length > 0 && (
         <div className="media-grid">
           {post.media_urls.map((url, i) =>
@@ -173,6 +192,7 @@ function LoadStatus({ id, error, loading, text, retry }) {
 
 export function Feed({ username }) {
   const { data = [], error, loading, reload } = useResource(username ? posts.byAuthor : posts.feed, username);
+  const { composer, edit } = usePostDraft();
   const list = useRef(null);
   const [deleted, setDeleted] = useState(new Set());
   const [older, setOlder] = useState([]);
@@ -209,12 +229,12 @@ export function Feed({ username }) {
 
   return (
     <>
-      {!username && <PostComposer onPublish={reload} />}
+      {!username && <PostComposer composer={composer} onPublish={reload} />}
       <section id="feed-list" ref={list} aria-label={t("Posts")} tabIndex={-1}>
         <LoadStatus id="feed" error={error} loading={loading} text={status} retry={() => refresh()} />
         <div id="feed-items" aria-busy={loading}>
           {visible.map((post) => (
-            <PostCard key={post.id} post={post} onDelete={refresh} username={username} />
+            <PostCard key={post.id} post={post} onEdit={edit} onDelete={refresh} username={username} />
           ))}
         </div>
         {username && data.length === posts.pageSize && !end && (
@@ -231,6 +251,7 @@ export function Feed({ username }) {
 export function PostPage({ id, username }) {
   const { navigate } = useSession();
   const { data, error, loading, reload } = useResource(posts.get, id);
+  const { edit } = usePostDraft();
   const back = () => username ? navigate("profile", { username }) : navigate("feed");
   return (
     <div>
@@ -244,7 +265,7 @@ export function PostPage({ id, username }) {
         text={error ? t("Couldn’t load post.") : loading ? t("Loading post…") : ""}
       />
       <section id="post-view" aria-label={t("Post details")} tabIndex={-1}>
-        {data && <PostCard detail post={data} onDelete={back} />}
+        {data && <PostCard detail post={data} onEdit={edit} onDelete={back} />}
       </section>
     </div>
   );

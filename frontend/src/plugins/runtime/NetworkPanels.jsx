@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n.js";
 import { addressSpace } from "./network/index.js";
+import useDocumentMenu from "./useDocumentMenu.js";
 import "./NetworkPanels.css";
 
 async function lookup(hostname, type, signal) {
@@ -71,11 +72,12 @@ function canResolve(url) {
   return addressSpace(url.hostname) === "unknown" && !url.hostname.startsWith("[") && !/^[\d.]+$/.test(url.hostname);
 }
 
-export function NetworkPrompt({ origins, onDecision, canRemember }) {
+export function NetworkPrompt({ origins, onDecision, canRemember, onMenu }) {
   const [remember, setRemember] = useState(false);
+  const menu = useDocumentMenu(onMenu);
   const urls = origins.map(origin => new URL(origin));
   return (
-    <section className="network-panel network-prompt">
+    <section className="network-panel network-prompt" {...menu}>
       <strong>{t("This message uses the internet. Do you trust this message?")}</strong>
       <p>{t("Any script in this document can send its contents and your input to these destinations. They can see your IP address.")}</p>
       {urls.some(canResolve) && (

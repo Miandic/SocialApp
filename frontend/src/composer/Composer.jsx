@@ -21,6 +21,9 @@ export default function Composer({ interactive, ...props }) {
 
 function DocumentInput(props) {
   const { data, loading, error } = useLibraryResource(plugins.defaultSource);
+  // Keep the existing rich-text wire format for an unmodified direct message.
+  const plain = (plugin) => !plugin || (props.preservePlainText &&
+    plugin.html === "{{text}}" && !plugin.css && !plugin.js);
 
   async function prepare(text, range) {
     // Never use a stale version while another device's change is being fetched.
@@ -28,14 +31,14 @@ function DocumentInput(props) {
       import("../plugins/editor/quickInput.js"),
       text && (loading || error) ? plugins.defaultSource() : data,
     ]);
-    if (!plugin && !range) return null;
+    if (!range && plain(plugin)) return null;
     return input.prepareQuickInput(plugin, text, range);
   }
 
-  return <MessageForm {...props} prepare={prepare} />;
+  return <MessageForm {...props} prepare={prepare} allowFormatting={props.preservePlainText && plain(data)} />;
 }
 
-function MessageForm({ send, onTyping, serializeText, post, disabled, slot, draft, setDraft, sending, prepare }) {
+function MessageForm({ send, onTyping, serializeText, post, disabled, slot, draft, setDraft, sending, prepare, allowFormatting }) {
   const { toast } = useSession();
   const setSending = (sending) => slot.update({ sending });
   const editor = useRef(null);
@@ -209,7 +212,7 @@ function MessageForm({ send, onTyping, serializeText, post, disabled, slot, draf
         )}
       </form>
       {/* Documents use Modifier plugins. The legacy toolbar is for plain chats only. */}
-      {!prepare && <FormatMenu editor={editor} />}
+      {!draft && (!prepare || allowFormatting) && <FormatMenu editor={editor} />}
     </>
   );
 }

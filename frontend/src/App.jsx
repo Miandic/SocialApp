@@ -1,6 +1,7 @@
 import { Activity, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { auth, notifications } from "./api.js";
 import { Session } from "./shared/hooks.js";
+import { useTrust } from "./shared/useTrust.js";
 import { t, useLanguage } from "./shared/i18n.js";
 import AuthForm from "./auth/AuthForm.jsx";
 import { Feed, PostPage } from "./social/Posts.jsx";
@@ -110,6 +111,7 @@ function Workspace({ user, route, navigate, logout, children }) {
   const [notice, setNotice] = useState(null);
   const toast = useCallback((text) => setNotice({ text, id: Date.now() }), []);
   const chat = useConnection(user.id, toast);
+  const trust = useTrust(user.id, chat.client, toast);
   const refreshBadge = useCallback(async () => {
     try {
       const { count } = await notifications.unreadCount();
@@ -125,7 +127,7 @@ function Workspace({ user, route, navigate, logout, children }) {
   }, [refreshBadge, route]);
 
   return (
-    <Session.Provider value={{ user, navigate, toast, chat, drafts, refreshBadge }}>
+    <Session.Provider value={{ user, navigate, toast, chat, drafts, refreshBadge, trust }}>
       <Header page={route.parent?.page ?? route.page} {...{ navigate, logout, count }} />
       {children}
       <DeviceBanners />

@@ -379,6 +379,16 @@
   font: 13px/1.6 ui-monospace, monospace;
 }
 .release-code summary { margin-inline: 14px; }
+.document-source {
+  margin: auto;
+  width: min(680px, 94vw);
+  color: inherit;
+  padding: 0;
+  overflow: auto;
+}
+.document-source::backdrop { background: rgb(0 0 0 / 55%); }
+.document-source .source-tabs .view-control { margin-left: auto; font-size: 20px; }
+.document-source pre { overflow-wrap: anywhere; max-height: 65dvh; }
 @media (max-width: 640px) {
   .release-layout { grid-template-columns: minmax(0, 1fr); }
   .release-layout .version-menu { max-height: 190px; overflow-y: auto; }

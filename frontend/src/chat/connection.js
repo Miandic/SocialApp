@@ -4,9 +4,9 @@ import { decodeMessage, messageStore } from "./messages.js";
 
 // One instance per authenticated device. Leaving the Chats view only removes
 // its listeners; device approvals and session notifications still arrive.
-export function connect(device, signal, notify) {
+export function connect(device, keys, signal, notify) {
   const listeners = new Set();
-  const store = messageStore(device, send);
+  const store = messageStore(device, keys, send);
   let socket;
   let retry;
   let queue = Promise.resolve();
@@ -31,7 +31,7 @@ export function connect(device, signal, notify) {
     const event = JSON.parse(data);
     if (event.type === "new_message") {
       store.observe(event);
-      emit(await decodeMessage(event));
+      emit(await decodeMessage(event, keys));
     } else {
       emit(event);
     }
@@ -41,7 +41,7 @@ export function connect(device, signal, notify) {
     socket = messenger.connectWs(device.id);
     socket.onopen = () => {
       console.log("[WS] Connected");
-      if (connected) emit({ type: "reconnected" });
+      emit({ type: connected ? "reconnected" : "connected" });
       connected = true;
     };
     socket.onmessage = (event) => {
@@ -50,6 +50,7 @@ export function connect(device, signal, notify) {
     };
     socket.onclose = () => {
       store.invalidate();
+      emit({ type: "disconnected" });
       if (!signal.aborted) retry = setTimeout(open, 3000);
     };
   }
@@ -68,6 +69,7 @@ export function connect(device, signal, notify) {
 
   return {
     device,
+    keys,
     ...store,
     send,
     subscribe(listener) {

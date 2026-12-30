@@ -41,7 +41,7 @@ function useChatList(client, userId) {
       const conversations = await Promise.all(
         list.map(async (chat) => ({
           ...conversationInfo(chat, userId),
-          last_message: chat.last_message && (await decodeMessage(chat.last_message)),
+          last_message: chat.last_message && (await decodeMessage(chat.last_message, client.keys)),
         })),
       );
       if (!active) return;

@@ -1,5 +1,6 @@
 import { createRef, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { useSession } from "../shared/hooks.js";
+import { t } from "../shared/i18n.js";
 import { selectionIn } from "./editor.js";
 
 // A send can finish while its conversation is closed or has already reopened.
@@ -29,13 +30,22 @@ function createSlot() {
 }
 
 export function useDraft(chatId) {
-  const { drafts } = useSession();
+  const { drafts, toast } = useSession();
   const [slot] = useState(() => drafts.get(chatId) ?? createSlot());
   useLayoutEffect(() => {
     drafts.set(chatId, slot);
   }, [drafts, chatId, slot]);
   const { draft, sending } = useSyncExternalStore(slot.subscribe, slot.read);
-  return { slot, draft, sending, setDraft: (value) => slot.setDraft(value) };
+  function editCopy(source) {
+    if (slot.read().draft || slot.read().sending) {
+      toast(t("Close the current draft first"));
+      return false;
+    }
+    const end = source.html.length;
+    slot.setDraft({ source, range: { from: end, to: end } });
+    return true;
+  }
+  return { slot, draft, sending, editCopy, setDraft: (value) => slot.setDraft(value) };
 }
 
 // Preserve the actual editable nodes (including emoji and styled text). A live

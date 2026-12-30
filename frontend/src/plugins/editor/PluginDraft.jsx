@@ -5,7 +5,8 @@ import { useTask } from "../../shared/hooks.js";
 import { createDocument } from "../document.js";
 import { readFields, schemaError } from "../uniforms.js";
 import UniformEditor from "./UniformEditor.jsx";
-import SourceEditor, { SourceTabs } from "./SourceEditor.jsx";
+import SourceEditor from "./SourceEditor.jsx";
+import { SourceTabs } from "./SourceTabs.jsx";
 import TemplateSettings, { prepareTemplate, sample } from "./TemplateSettings.jsx";
 import { versionSource } from "./library.js";
 

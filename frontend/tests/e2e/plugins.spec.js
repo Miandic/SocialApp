@@ -64,7 +64,7 @@ test("saved chat is pinned, private, unique and shared between the owner's devic
   await openChat(page, peer.username);
   await expect(messages(page)).toHaveCount(0);
   await expect(button(page, "Plugins")).toHaveCount(0);
-  await expect(button(page, "Code editor")).toHaveCount(0);
+  await expect(button(page, "Code editor")).toBeEnabled();
   await createDirectChat(page, { ...owner, displayName: saved });
   await expect(chatItem(page, saved)).toHaveCount(1);
   await expect(output(page).locator("body")).toHaveText("Private note");
@@ -121,14 +121,26 @@ test("one saved document combines three templates, previews and survives reload"
   await output(page).locator("button").click();
   await expect(output(page).locator("b")).toHaveText("1");
   await expect(button(page, "Edit a copy")).toHaveCount(0);
-  await expect(button(page, "Collapse")).toHaveCount(0);
+  await expect(button(page, "Stop execution")).toHaveCount(0);
   await output(page).locator("button").click({ button: "right" });
   await expect(page.locator("#msg-ctx-menu")).toBeInViewport({ ratio: 1 });
-  await button(page, "Collapse").click();
-  await expect(messages(page).locator("iframe")).toHaveCount(0);
-  await expect(messages(page)).toContainText("свет рядом");
-  await messages(page).locator(".message-text").click({ button: "right" });
-  await button(page, "Show").click();
+  await button(page, "Stop execution").click();
+  const message = messages(page);
+  await expect(message.locator("iframe[inert]")).toHaveCount(1);
+  await expect(output(page).locator("body")).toContainText("свет рядом");
+  await page.addStyleTag({ content: "#chat-messages::after { content: ''; flex: 0 0 150%; }" });
+  const list = page.locator("#chat-messages");
+  await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect(message.locator("iframe")).toHaveCount(0);
+  await message.scrollIntoViewIfNeeded();
+  await expect(message.locator("iframe[inert]")).toHaveCount(1);
+  await button(message, "Run").click();
+  await expect(message.locator("iframe:not([inert])")).toHaveCount(1);
+  await expect(output(page).locator("b")).toHaveText("0");
+  await output(page).locator("button").click();
+  await expect(output(page).locator("b")).toHaveText("1");
+  await output(page).locator("button").click({ button: "right" });
+  await button(page, "Restart").click();
   await expect(output(page).locator("b")).toHaveText("0");
   await messages(page).locator(".message-meta").click({ button: "right" });
   await button(page, "Edit a copy").click();
@@ -190,8 +202,10 @@ test("plugin background follows the bubble unless the document specifies a color
       ? "rgb(228, 100, 50)"
       : await bubble.evaluate((el) => getComputedStyle(el).backgroundColor);
     await expect.poll(() => framePixel(frame)).toBe(expected);
-    await frame.contentFrame().locator("span").click({ button: "right" });
+    await expect(button(bubble, "Run")).toHaveCount(0);
+    await bubble.click({ button: "right" });
     await expect(page.locator("#msg-ctx-menu")).toBeInViewport({ ratio: 1 });
+    await expect(button(page, "Stop execution")).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(page.locator("#msg-ctx-menu")).toBeHidden();
   }

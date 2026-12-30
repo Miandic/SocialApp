@@ -1,7 +1,8 @@
 import { t } from "../../shared/i18n.js";
 import { createDocument, emptySource, escapeText } from "../document.js";
 import { describeTemplate, insertionId, renderTemplate } from "../templates.js";
-import { sampleIssue, tabs } from "./SourceEditor.jsx";
+import { sampleIssue } from "./SourceEditor.jsx";
+import { tabs } from "./SourceTabs.jsx";
 
 function quickSource(plugin, text, markText) {
   if (!text) return emptySource;

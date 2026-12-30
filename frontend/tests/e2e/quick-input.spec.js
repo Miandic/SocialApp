@@ -7,7 +7,6 @@ import {
   openEditorLibrary,
   pluginApi,
   reloadSignedIn,
-  sendText,
   showChats,
   test,
 } from "./fixtures.js";
@@ -131,13 +130,24 @@ test("profile selects a single string template for Enter, editing and reset", as
   await expect(composer(page)).toHaveText("Черновик");
 
   await page.getByRole("button", { name: "Back to chats" }).click();
-  await createDirectChat(page, await app.createAccount("peer"));
-  await sendText(page, "Обычная переписка");
-  await expect(messages(page).locator("iframe")).toHaveCount(0);
+  const peer = await app.createAccount("peer");
+  const reader = await app.newPage(peer);
+  await createDirectChat(page, peer);
+  await expect(composer(page)).toBeEmpty();
+  await composer(page).fill("Личное сообщение");
+  await composer(page).press("Enter");
+  await expect(output).toHaveAttribute("title", "Личное сообщение");
+  await showChats(reader);
+  await openChat(reader, account.username);
+  const incoming = messages(reader).frameLocator("iframe[inert]").locator("b");
+  await expect(incoming).toHaveText("Личное сообщение");
+  await expect(incoming).not.toHaveAttribute("title");
+  await expect(incoming).toHaveCSS("color", "rgb(0, 255, 0)");
 
   await (await settings(page)).selectOption(initial);
   await expect.poll(() => api("GET", "/default")).toEqual(standard);
   await saved(page);
+  await expect(composer(page)).toHaveText("Черновик");
   await composer(page).fill("Без стиля");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   const plain = messages(page).last().frameLocator("iframe");

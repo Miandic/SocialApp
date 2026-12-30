@@ -2,7 +2,6 @@ import { t } from "../shared/i18n.js";
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { auth, devices } from "../api.js";
-import { exportIdentityKey, getKeyFingerprint, importIdentityKey, regenerateIdentityKey } from "../crypto.js";
 import { useResource, useSession, useTask } from "../shared/hooks.js";
 
 function PasswordGate({ onVerified, cancel, label, prefix = "rk" }) {
@@ -93,7 +92,7 @@ function RecoveryControls({ modal = false, close, generated }) {
     const key = event.currentTarget.elements.key.value.trim();
     run(async () => {
       if (!key) throw new Error(t("Paste your recovery key first."));
-      await importIdentityKey(key);
+      await chat.keys.importIdentityKey(key);
       chat.restart();
       toast(t("Keys restored. Your message history should now be visible."));
       close();
@@ -103,7 +102,7 @@ function RecoveryControls({ modal = false, close, generated }) {
   async function regenerate() {
     const current = await devices.list();
     await Promise.all(current.map((device) => devices.revoke(device.id)));
-    await regenerateIdentityKey();
+    await chat.keys.regenerateIdentityKey();
     // Export only after the replacement device ID has been persisted.
     generated();
     chat.restart();
@@ -129,7 +128,7 @@ function RecoveryControls({ modal = false, close, generated }) {
               />
             ) : (
               <PasswordGate
-                onVerified={async () => setCode(await exportIdentityKey())}
+                onVerified={async () => setCode(await chat.keys.exportIdentityKey())}
                 prefix={modal ? "rk" : "pe"}
                 label={modal ? t("Show key") : t("Show code")}
                 cancel={() => toggle("")}
@@ -198,8 +197,9 @@ function RecoveryControls({ modal = false, close, generated }) {
 }
 
 function NewKey({ old, close }) {
-  const key = useResource(exportIdentityKey);
-  const fingerprint = useResource(getKeyFingerprint);
+  const { chat } = useSession();
+  const key = useResource(chat.keys.exportIdentityKey);
+  const fingerprint = useResource(chat.keys.getKeyFingerprint);
   return (
     <>
       <h3>{t("🔑 New key generated")}</h3>
@@ -231,7 +231,7 @@ function Warning() {
 
 export function RecoveryModal({ close }) {
   const { chat } = useSession();
-  const fingerprint = useResource(getKeyFingerprint);
+  const fingerprint = useResource(chat.keys.getKeyFingerprint);
   const [previous, setPrevious] = useState(null);
   return createPortal(
     <div

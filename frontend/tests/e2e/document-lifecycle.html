@@ -11,7 +11,7 @@
   import PublishedDocument from "/src/plugins/runtime/PublishedDocument.jsx";
 
   const root = createRoot(document.querySelector("main"));
-  window.renderFeed = (count, js = "") => {
+  window.renderFeed = (count, js = "void 0") => {
     root.render(Array.from({ length: count }, (_, i) =>
       React.createElement("article", { key: i },
         React.createElement(PublishedDocument, {

@@ -1,6 +1,7 @@
 import { t } from "../../shared/i18n.js";
 import { useLayoutEffect, useRef, useState } from "react";
-import SourceEditor, { SourceTabs, tabs } from "./SourceEditor.jsx";
+import SourceEditor from "./SourceEditor.jsx";
+import { SourceTabs, tabs } from "./SourceTabs.jsx";
 import Library from "./Library.jsx";
 import useLibraryPanel from "./useLibraryPanel.js";
 import LivePreview from "./LivePreview.jsx";

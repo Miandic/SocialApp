@@ -71,6 +71,7 @@ export default function DocumentNetwork({ documentKey, source, onReady, onMenu, 
         <NetworkPrompt
           key={JSON.stringify(origins)}
           origins={origins}
+          onMenu={onMenu}
           canRemember={canRemember}
           onDecision={(allowed, remember) => {
             permissions.decide(origins, allowed, remember);

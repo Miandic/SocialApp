@@ -23,7 +23,7 @@ export default {
   "Copy text": "Копировать текст",
   "Edit a copy": "Код в черновик",
   "Show": "Показать",
-  "Collapse": "Свернуть",
+  "Stop execution": "Остановить выполнение",
   "Delete for everyone": "Удалить у всех",
   "Interactive message unavailable": "Интерактивное сообщение недоступно",
   "Close the current draft first": "Закройте текущий черновик",

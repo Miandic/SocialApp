@@ -13,7 +13,8 @@ export default function MessageComposer({ client, chat, ...props }) {
   return (
     <Composer
       {...props}
-      interactive={chat.is_saved}
+      interactive={!chat.is_group}
+      preservePlainText={!chat.is_saved}
       onTyping={typing}
       serializeText={serializeDraft}
       send={({ content, document }) => document

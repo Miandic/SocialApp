@@ -170,6 +170,69 @@ test("the app CSP blocks direct resource loading and navigation of the frame", a
   expect(hits).toHaveLength(0);
 });
 
+test("stopping a JS-only post cancels active and pending fetches and keeps consent on this device", async ({ app }) => {
+  const author = await app.createAccount("network_author");
+  const account = await app.createAccount("network_reader");
+  const writer = await app.newPage(author);
+  const token = await writer.evaluate(() => localStorage.getItem("access_token"));
+  const js = `// @connect https://service.test
+    document.body.textContent = "Started";
+    plugin.fetch("https://service.test/item").catch(() => {});
+    plugin.fetch("https://waiting.test/item").catch(() => {});`;
+  const response = await writer.request.post("/api/posts", {
+    headers: { Authorization: "Bearer " + token },
+    data: { document: { version: 1, html: "", css: "", js, preview: "Start the demo" } },
+  });
+  expect(response.status()).toBe(200);
+  const page = await app.newPage(account);
+  const profile = "/#/users/" + author.username;
+  await page.goto(profile);
+  // Capture the actual cancellation signal without sending traffic to either host.
+  await page.evaluate(() => {
+    window.transfers = [];
+    const fetch = window.fetch;
+    window.fetch = (url, options) => {
+      if (!/^https:\/\/(service|waiting)\.test\//.test(url)) return fetch(url, options);
+      const { signal } = options;
+      window.transfers.push({ url, signal });
+      return new Promise((resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    };
+  });
+  const post = page.locator(".post-card");
+  const prompt = post.locator(".network-prompt");
+  const run = button(post, "Run");
+  await expect(post).toContainText("Start the demo");
+  await expect(post.locator("iframe")).toHaveCount(0);
+  await expect(prompt).toHaveCount(0);
+  await run.click();
+  await expect(prompt).toContainText("service.test");
+  await prompt.getByRole("checkbox").check();
+  await button(prompt, "Allow").click();
+  await expect(prompt).toContainText("waiting.test");
+  const transfers = () => page.evaluate(() => window.transfers.map(({ url, signal }) => [url, signal.aborted]));
+  const url = "https://service.test/item";
+  await expect.poll(transfers).toEqual([[url, false]]);
+  await post.frameLocator("iframe").locator("body").click({ button: "right" });
+  await button(page, "Stop execution").click();
+  await expect(prompt).toHaveCount(0);
+  await expect(post.locator("iframe")).toHaveCount(0);
+  await expect.poll(transfers).toEqual([[url, true]]);
+  await run.click();
+  await expect(prompt).toContainText("waiting.test");
+  await expect.poll(transfers).toEqual([[url, true], [url, false]]);
+  await button(prompt, "Deny access").click();
+  await expect(prompt).toHaveCount(0);
+  const second = await app.newPage(account);
+  await second.goto(profile);
+  await expect(button(second.locator(".post-card"), "Run")).toBeVisible();
+  await button(second, "Trust author").click();
+  await expect(button(second, "Revoke trust")).toBeVisible();
+  await expect(second.locator(".network-prompt")).toContainText("service.test");
+  await expect(second.locator(".post-card iframe")).toHaveCount(0);
+});
+
 test("post permissions stay with the snapshot and the context menu reports body bytes", async ({ app }) => {
   const page = await app.newPage(await app.createAccount("postnet"));
   const hits = [];

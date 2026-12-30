@@ -17,8 +17,9 @@ test("profile edits, following, feed visibility and post actions work across acc
   await author.getByRole("textbox", { name: "Write a post" }).fill(text);
   await author.getByRole("button", { name: "Post", exact: true }).click();
   const authorCard = author.locator(".post-card");
-  const readerCard = reader.locator(".post-card").filter({ hasText: text });
   await expect(authorCard.frameLocator("iframe").locator("body")).toHaveText(text);
+  const postId = await authorCard.getAttribute("data-post-id");
+  const readerCard = reader.locator(`.post-card[data-post-id="${postId}"]`);
   await expect(readerCard).toHaveCount(0);
 
   await createDirectChat(reader, { ...owner, username: owner.username, displayName: "Updated display name" });
@@ -30,11 +31,12 @@ test("profile edits, following, feed visibility and post actions work across acc
 
   await reader.locator('header nav [data-page="feed"]').click();
   await expect(readerCard).toBeVisible();
+  await expect(readerCard.frameLocator("iframe[inert]").locator("body")).toHaveText(text);
   await expect(readerCard.getByRole("button", { name: "Delete" })).toHaveCount(0);
   await readerCard.getByRole("button", { name: /Like \(0\)/ }).click();
   await expect(readerCard.getByRole("button", { name: /Unlike \(1\)/ })).toBeVisible();
   await readerCard.getByRole("button", { name: /View/ }).click();
-  await expect(reader.locator("#post-view")).toContainText(text);
+  await expect(reader.frameLocator("#post-view iframe[inert]").locator("body")).toHaveText(text);
   const detailLike = reader.locator('#post-view [data-action="like"]');
   await expect(detailLike).toHaveText("Unlike (1)");
   await detailLike.press("Enter");

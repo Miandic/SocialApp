@@ -1,6 +1,8 @@
+import { useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n.js";
-import { useEffect, useRef, useState } from "react";
 import DocumentFrame from "./DocumentFrame.jsx";
+import DocumentPreview from "./DocumentPreview.jsx";
+import useDocumentMenu from "./useDocumentMenu.js";
 import { observeDocument } from "./documentLifecycle.js";
 import IssueText from "../IssueText.jsx";
 
@@ -9,22 +11,35 @@ export default function PublishedDocument(props) {
   return <PublishedInstance key={JSON.stringify([props.documentKey, html, css, js])} {...props} />;
 }
 
-function PublishedInstance({ source, title, ...props }) {
+function PublishedInstance({ source, title, autoRun = true, actionsRef, documentKey, onMenu, stopped }) {
   const root = useRef(null);
   const registration = useRef(null);
+  const activity = useRef(null);
   const [status, setStatus] = useState("hidden");
   const [height, setHeight] = useState(46);
   const [error, setError] = useState(null);
   const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
+  const [override, setOverride] = useState(() => stopped?.has(documentKey) ? false : null);
+  const [hasHandlers, setHasHandlers] = useState(false);
+  const interactive = !!source.js.trim() || hasHandlers;
+  const enabled = interactive && (override ?? autoRun);
+
+  useLayoutEffect(() => {
     const element = root.current;
     const handle = observeDocument(element, next => {
-      if (next !== "active" && element.offsetHeight) setHeight(element.offsetHeight);
+      if (next === "hidden" && element.offsetHeight) setHeight(element.offsetHeight);
       setStatus(next);
     });
     registration.current = handle;
     return handle.dispose;
   }, []);
+
+  useLayoutEffect(() => {
+    registration.current.setEnabled(enabled);
+    // A grant returns a manually started document to automatic playback.
+    // An explicit stop always wins, including after scrolling or policy changes.
+    if (autoRun && override === true) setOverride(null);
+  }, [enabled, autoRun, override]);
 
   function fail(issue) {
     registration.current.fail();
@@ -32,38 +47,55 @@ function PublishedInstance({ source, title, ...props }) {
   }
 
   function run() {
+    stopped?.delete(documentKey);
+    setOverride(autoRun ? null : true);
     registration.current.run();
     setAttempt(value => value + 1);
     setError(null);
   }
 
+  function stop() {
+    stopped?.add(documentKey);
+    setOverride(false);
+    setError(null);
+  }
+
+  const running = enabled && status === "active" && !error;
+  useImperativeHandle(actionsRef, () => ({
+    stop: running ? stop : undefined,
+    restart: running || error ? run : undefined,
+    get activity() { return activity.current; },
+  }));
+
   // Keep the activity dialog and revocation available even after a script fails.
   const fallback = error && (
-    <div className="message-runtime-error">
-      {source.preview}
+    <RuntimeError error={error} preview={source.preview} onMenu={onMenu} onRestart={run} />
+  );
+  return (
+    <div ref={root} style={{ minHeight: status === "hidden" ? height : 36 }}>
+      {running || error ? (
+        <DocumentFrame key={attempt} documentKey={documentKey} source={source} title={t(title)}
+          onError={fail} fallback={fallback} onMenu={onMenu} activityRef={activity} />
+      ) : status === "hidden" ? source.preview : (
+        <DocumentPreview source={source} title={t(title)} onMenu={onMenu}
+          onRun={interactive ? run : null} waiting={status === "waiting"} onHandlers={() => setHasHandlers(true)} />
+      )}
+    </div>
+  );
+}
+
+function RuntimeError({ error, preview, onMenu, onRestart }) {
+  const menu = useDocumentMenu(onMenu);
+  return (
+    <div className="message-runtime-error" {...menu}>
+      {preview}
       <div className="plugin-error" role="alert">
         <strong>{t("Runtime error")}</strong>
         <div><IssueText issue={error} language="JavaScript" /></div>
       </div>
-      <button type="button" className="btn btn-sm btn-outline" onClick={run}>
+      <button type="button" className="btn btn-sm btn-outline" onClick={onRestart}>
         {t("Restart")}
       </button>
-    </div>
-  );
-  return (
-    <div ref={root} style={{ minHeight: status === "active" ? 36 : height }}>
-      {status === "active" || error ? (
-        <DocumentFrame key={attempt} {...props} source={source} title={t(title)} onError={fail} fallback={fallback} />
-      ) : (
-        <>
-          {source.preview}
-          {status === "waiting" && (
-            <button type="button" className="btn btn-sm btn-outline" onClick={run}>
-              {t("Run")}
-            </button>
-          )}
-        </>
-      )}
     </div>
   );
 }

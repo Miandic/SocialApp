@@ -40,7 +40,7 @@
         window.removeEventListener("message", initialize);
         const port = event.ports[0];
         setInterval(() => port.postMessage({ type: "heartbeat" }), 1500);
-        const { html, css, js, runtime, menu, scriptError } = event.data;
+        const { html, css, js, runtime, menu, scriptError, previewOnly } = event.data;
         // Chrome may omit contextmenu on a held button. Recognize the same
         // gesture for native touches and for the scaled viewport fallback.
         let press, held = false;
@@ -134,17 +134,45 @@
         );
         document.addEventListener("submit", (event) => event.preventDefault(), true);
         try {
-          const api = document.createElement("script");
-          api.hostPort = port;
-          api.textContent = runtime;
-          document.head.append(api);
-          delete api.hostPort;
-          api.remove();
+          if (previewOnly) {
+            // Tighten the fixed bootstrap policy before parsing any user markup.
+            // Only the already-running sizing and heartbeat code needs to run.
+            const policy = document.createElement("meta");
+            policy.httpEquiv = "Content-Security-Policy";
+            policy.content = "script-src 'none'; media-src 'none'";
+            document.head.append(policy);
+            document.body.inert = true;
+          } else {
+            const api = document.createElement("script");
+            api.hostPort = port;
+            api.textContent = runtime;
+            document.head.append(api);
+            delete api.hostPort;
+            api.remove();
+          }
           const template = document.createElement("template");
           template.innerHTML = html;
           template.content
             .querySelectorAll("meta, base, link, iframe, object, embed, script")
             .forEach((el) => el.remove());
+          if (previewOnly) {
+            // Detect actual event attributes on the parsed elements. Text and
+            // quoted attribute values never count as executable markup.
+            let hasHandlers = false;
+            template.content.querySelectorAll("template, animate, animateMotion, animateTransform, set, discard")
+              .forEach(el => el.remove());
+            for (const element of template.content.querySelectorAll("*")) {
+              for (const attr of Array.from(element.attributes)) {
+                if (attr.localName.startsWith("on")) {
+                  if (attr.localName in element && attr.value.trim()) hasHandlers = true;
+                  element.removeAttributeNode(attr);
+                } else if (/^(autofocus|autoplay|accesskey)$/i.test(attr.localName)) {
+                  element.removeAttributeNode(attr);
+                }
+              }
+            }
+            if (hasHandlers) port.postMessage({ type: "handlers" });
+          }
           const style = document.createElement("style");
           style.textContent = css;
           document.head.append(style);
@@ -161,7 +189,7 @@
             }
             height = Math.ceil(height);
             if (height === previousHeight && devicePixelRatio === previousDensity) return;
-            port.postMessage({ height });
+            port.postMessage({ height, empty: previewOnly && height <= 12 });
             previousHeight = height;
             previousDensity = devicePixelRatio;
           };
@@ -170,9 +198,11 @@
           const observer = new ResizeObserver(reportSize);
           observer.observe(root);
           observer.observe(body);
-          const script = document.createElement("script");
-          script.textContent = js;
-          document.body.append(script);
+          if (!previewOnly) {
+            const script = document.createElement("script");
+            script.textContent = js;
+            document.body.append(script);
+          }
           // Hidden previews can miss animation frames. Signal readiness after the script's first task.
           setTimeout(reportSize, 0);
         } catch (error) {

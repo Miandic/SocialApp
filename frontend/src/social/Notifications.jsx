@@ -1,6 +1,18 @@
+import { useCallback, useEffect } from "react";
 import { t, locale } from "../shared/i18n.js";
 import { notifications } from "../api.js";
+import { decodeMessage } from "../chat/messages.js";
+import { previewText } from "../chat/content/parse.js";
 import { useResource, useSession, useTask } from "../shared/hooks.js";
+
+async function loadNotifications(deviceId, keys) {
+  const items = await notifications.list(deviceId ? `device_id=${encodeURIComponent(deviceId)}` : "");
+  return Promise.all(items.map(async ({ message, ...item }) => {
+    if (item.notification_type !== "message" || !message) return item;
+    const { content, message_type } = await decodeMessage(message, keys);
+    return { ...item, preview: previewText(content, message_type) };
+  }));
+}
 
 function description({ notification_type: type, data }) {
   const who = data?.username ? "@" + data.username : t("Someone");
@@ -21,9 +33,15 @@ function description({ notification_type: type, data }) {
 }
 
 export default function Notifications() {
-  const { navigate, refreshBadge } = useSession();
-  const { data, error, reload } = useResource(notifications.list);
+  const { chat, navigate, refreshBadge } = useSession();
+  const load = useCallback(id => loadNotifications(id, chat.keys), [chat.keys]);
+  const { data, error, reload } = useResource(load, chat.device?.id);
   const mark = useTask();
+
+  useEffect(() => chat.client?.subscribe((event) => {
+    if (event.type === "reconnected" || event.type === "message_deleted" ||
+        (event.type === "new_message" && event.message_type === "interactive")) reload();
+  }), [chat.client, reload]);
 
   function read(item) {
     mark.run(async () => {
@@ -75,6 +93,7 @@ export default function Notifications() {
               onClick={() => read(item)}
             >
               <div className="notif-text">{description(item)}</div>
+              {item.preview && <div style={{ overflowWrap: "anywhere" }}>{item.preview}</div>}
               <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
                 {new Date(item.created_at).toLocaleString(locale)}
               </div>

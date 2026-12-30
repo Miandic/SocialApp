@@ -5,7 +5,7 @@ import { useResource, useSession, useTask } from "../../shared/hooks.js";
 import { pluginUrl } from "../../shared/links.js";
 import { useLibraryResource } from "./library.js";
 import { VersionMenu } from "./PluginDetails.jsx";
-import { SourceTabs } from "./SourceEditor.jsx";
+import { SourceTabs } from "./SourceTabs.jsx";
 import TemplateSettings, { sample } from "./TemplateSettings.jsx";
 
 function VersionSource({ id, version, pinned, reload }) {

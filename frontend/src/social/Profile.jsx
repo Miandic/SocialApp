@@ -65,11 +65,12 @@ function ProfilePlugins({ username }) {
 }
 
 function ProfileHeader({ profile, reload }) {
-  const { user, navigate, chat, toast } = useSession();
+  const { user, navigate, chat, toast, trust } = useSession();
   const copy = useTask();
   const follow = useTask();
   const [showKeys, setShowKeys] = useState(false);
   const mine = profile.id === user.id;
+  const trusted = trust.isTrusted(profile.id);
   const verified = chat.device?.verified;
 
   function copyLink() {
@@ -133,17 +134,29 @@ function ProfileHeader({ profile, reload }) {
             )}
           </div>
         ) : (
-          <button
-            id="follow-btn"
-            className={"btn btn-sm" + (profile.is_following ? " follow-btn-following" : "")}
-            disabled={follow.busy}
-            onClick={toggleFollow}
-          >
-            {profile.is_following ? t("Unfollow") : t("Follow")}
-          </button>
+          <div className="button-row">
+            <button
+              id="follow-btn"
+              className={"btn btn-sm" + (profile.is_following ? " follow-btn-following" : "")}
+              disabled={follow.busy}
+              onClick={toggleFollow}
+            >
+              {profile.is_following ? t("Unfollow") : t("Follow")}
+            </button>
+            <button
+              id="trust-btn"
+              className={"btn btn-sm" + (trusted ? " follow-btn-following" : "")}
+              disabled={trust.busy}
+              title={trusted ? undefined : t("Allow this author’s JavaScript to run in Trusted authors mode.")}
+              onClick={() => trust.setAuthor(profile.id, !trusted)}
+            >
+              {trusted ? t("Revoke trust") : t("Trust author")}
+            </button>
+          </div>
         )}
       </div>
       {follow.error && <div className="error-msg">{t(follow.error)}</div>}
+      {!mine && trust.failed && <TrustError />}
       {copy.error && <div className="error-msg" role="alert">{t(copy.error)}</div>}
       {profile.bio && (
         <p style={{ marginTop: 12 }}>
@@ -188,9 +201,47 @@ function ProfileSettings() {
             </select>
           </div>
           <QuickInputSetting />
+          <TrustSettings />
         </>
       )}
     </details>
+  );
+}
+
+function TrustError() {
+  const { trust } = useSession();
+  return (
+    <p role="alert" className="error-msg">
+      {t("Couldn’t load trust settings.")}{" "}
+      <button className="view-control" onClick={trust.refresh}>{t("Retry")}</button>
+    </p>
+  );
+}
+
+function TrustSettings() {
+  const { trust } = useSession();
+  return (
+    <section className="form-group">
+      <strong>{t("Auto-run JavaScript from other authors")}</strong>
+      <p className="muted">{t("Network access requires separate permission on each device.")}</p>
+      {trust.failed && <TrustError />}
+      {["messages", "posts"].map((kind) => (
+        <div key={kind} className="form-group">
+          <label htmlFor={`trust-${kind}`}>{kind === "messages" ? t("Direct messages") : t("Posts")}</label>
+          <select
+            id={`trust-${kind}`}
+            value={trust.settings?.[kind] ?? ""}
+            disabled={trust.busy}
+            onChange={(event) => trust.setMode(kind, event.target.value)}
+          >
+            {!trust.settings && <option value="">—</option>}
+            <option value="all">{t("Everyone")}</option>
+            <option value="trusted">{t("Trusted authors")}</option>
+            <option value="none">{t("No one")}</option>
+          </select>
+        </div>
+      ))}
+    </section>
   );
 }
 

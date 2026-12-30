@@ -64,6 +64,7 @@ async fn main() {
         .nest("/api/auth", modules::auth::router())
         .nest("/api/devices", modules::devices::router())
         .nest("/api/users", modules::users::router())
+        .nest("/api/trust", modules::trust::router())
         .nest("/api/posts", modules::posts::router())
         .nest("/api/plugins", modules::plugins::router())
         .nest("/api/messenger", modules::messenger::router())

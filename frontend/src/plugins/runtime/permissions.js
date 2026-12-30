@@ -1,5 +1,5 @@
 import { parse } from "acorn";
-import { normalizeOrigin } from "./network/index.js";
+import { isSocketOrigin, normalizeOrigin } from "./network/request.js";
 
 // Inline declarations survive template expansion, copying and encrypted delivery.
 // Only comments count. They schedule prompts, never grant access.
@@ -28,11 +28,30 @@ export async function permissionKey(documentKey, { html, css, js, media }) {
   return "diffract:network:" + Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+// An ordinary socket grant only covers isolated connections. Keep both modes
+// in the same item for revocation, with distinct keys even for the same host.
+const unisolatedPrefix = "unisolated:";
+
+function storedOrigin(name) {
+  return name.startsWith(unisolatedPrefix) ? name.slice(unisolatedPrefix.length) : name;
+}
+
 function readDecisions(key) {
   if (key) {
     try {
       const entries = JSON.parse(localStorage.getItem(key) || "[]");
-      return new Map(entries.filter(([origin, allow]) => typeof allow === "boolean" && normalizeOrigin(origin) === origin));
+      const saved = new Map();
+      for (const entry of entries) {
+        if (!Array.isArray(entry) || entry.length !== 2) continue;
+        const [name, allow] = entry;
+        if (typeof name !== "string" || typeof allow !== "boolean") continue;
+        const origin = storedOrigin(name);
+        if (origin !== name && !isSocketOrigin(origin)) continue;
+        if (normalizeOrigin(origin) !== origin) continue;
+        if (saved.has(name)) return new Map();
+        saved.set(name, allow);
+      }
+      return saved;
     } catch {
       // Private browsing and corrupt preferences fall back to asking.
     }
@@ -40,9 +59,14 @@ function readDecisions(key) {
   return new Map();
 }
 
-export function createPermissions(key, declared, notify) {
-  const decisions = readDecisions(key);
-  const beforeRun = declared.filter(origin => !decisions.has(origin));
+export function createPermissions(key, declared, notify, isolateSockets = true) {
+  const unisolated = origin => !isolateSockets && isSocketOrigin(origin);
+  const savedName = origin => unisolated(origin) ? unisolatedPrefix + origin : origin;
+  const decisions = new Map();
+  for (const [name, allow] of readDecisions(key)) {
+    const origin = storedOrigin(name);
+    if (name === savedName(origin)) decisions.set(origin, allow);
+  }
   const pending = new Set();
   let revoked = false;
 
@@ -70,12 +94,10 @@ export function createPermissions(key, declared, notify) {
 
   function decide(origins, allowed, remember) {
     if (revoked) return;
-    const saved = readDecisions(key);
-    for (const origin of origins) {
-      decisions.set(origin, allowed);
-      if (remember) saved.set(origin, allowed);
-    }
+    for (const origin of origins) decisions.set(origin, allowed);
     if (key && remember) {
+      const saved = readDecisions(key);
+      for (const origin of origins) saved.set(savedName(origin), allowed);
       try {
         localStorage.setItem(key, JSON.stringify([...saved]));
       } catch {
@@ -89,7 +111,12 @@ export function createPermissions(key, declared, notify) {
   }
 
   return {
-    beforeRun,
+    get beforeRun() {
+      if (revoked) return [];
+      const undecided = declared.filter(origin => !decisions.has(origin));
+      const regular = undecided.filter(origin => !unisolated(origin));
+      return regular.length ? regular : undecided;
+    },
     authorize,
     decide,
     next: () => pending.values().next().value?.origin,

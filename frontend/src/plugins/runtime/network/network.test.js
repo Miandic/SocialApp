@@ -61,7 +61,7 @@ test("use host policy and restrict statistics to origins and byte counts", async
   assert.equal(replies[0].status, 200);
   assert.equal(new TextDecoder().decode(replies[0].body), "ok");
   assert.deepEqual(session.snapshot(), {
-    requests: 1, sent: 3, received: 2, active: 0, origins: ["https://api.example.org"],
+    requests: 1, sockets: 0, activeSockets: 0, sent: 3, received: 2, active: 0, origins: ["https://api.example.org"],
   });
   await run({ url: "http://[::1]:8000" });
   assert.equal(mock.mock.calls[1].arguments[1].targetAddressSpace, "loopback");

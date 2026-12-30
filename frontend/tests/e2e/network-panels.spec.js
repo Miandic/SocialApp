@@ -2,7 +2,7 @@ import { build } from "esbuild";
 import { test, expect } from "@playwright/test";
 
 // Mount the host controls without a session, real DNS traffic or a running plugin.
-async function mount(page, language) {
+async function mount(page, language, unisolated = false) {
   const { outputFiles } = await build({
     bundle: true, write: false, outdir: "out", jsx: "automatic",
     stdin: {
@@ -14,7 +14,8 @@ async function mount(page, language) {
         import "./src/style.css";
         setLanguage("${language}");
         const root = createRoot(document.querySelector("main"));
-        const origins = ["https://service.test", "http://[::1]:8080", "http://192.168.1.3"];
+        const origins = ${unisolated} ? ["wss://service.test"] :
+          ["${language === "ru" ? "wss" : "https"}://service.test", "http://[::1]:8080", "http://192.168.1.3"];
         const stats = { requests: 4, sent: 28, received: 392, active: 1, origins };
         function decide(allowed, remember) {
           window.decision = [allowed, remember];
@@ -22,7 +23,7 @@ async function mount(page, language) {
             onClose={() => root.unmount()} onStop={() => window.action = "stop"}
             onRevoke={() => window.action = "revoke"} />);
         }
-        root.render(<NetworkPrompt origins={origins} onDecision={decide} canRemember />);
+        root.render(<NetworkPrompt origins={origins} onDecision={decide} unisolated={${unisolated}} canRemember />);
       `,
     },
   });
@@ -30,6 +31,18 @@ async function mount(page, language) {
   await page.addStyleTag({ content: outputFiles.find(file => file.path.endsWith(".css")).text });
   await page.addScriptTag({ content: outputFiles.find(file => file.path.endsWith(".js")).text });
 }
+
+test("Russian cookie warning and explicit consent fit a narrow screen", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await mount(page, "ru", true);
+  const prompt = page.locator(".network-prompt");
+  await expect(prompt.getByRole("alert")).toContainText("от вашего имени");
+  await expect(prompt).toContainText("wss://service.test:443");
+  await expect(prompt.getByRole("button", { name: "Resolve" })).toBeVisible();
+  expect(await prompt.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await prompt.getByRole("button", { name: "Разрешить без изоляции" }).click();
+  expect(await page.evaluate(() => window.decision)).toEqual([true, false]);
+});
 
 for (const width of [320, 1280]) {
   test(`Manual DNS and network controls at ${width}px`, async ({ page }) => {
@@ -48,7 +61,7 @@ for (const width of [320, 1280]) {
     await mount(page, ru ? "ru" : "en");
     const prompt = page.locator(".network-prompt");
     await expect(prompt).toContainText("Google Public DNS");
-    await expect(prompt).toContainText("https://service.test:443");
+    await expect(prompt).toContainText(ru ? "wss://service.test:443" : "https://service.test:443");
     await expect(prompt).toContainText("http://[::1]:8080");
     await expect(prompt.locator('[data-space="loopback"]')).toHaveCount(1);
     await expect(prompt.locator('[data-space="local"]')).toHaveCount(1);

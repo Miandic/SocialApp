@@ -30,19 +30,37 @@ export function addressSpace(hostname) {
   return (first & 0xe000) === 0x2000 ? "public" : "unknown";
 }
 
-function destination(value) {
-  if (typeof value !== "string" || value.length > 8192 || !/^https?:\/\//i.test(value))
+const httpScheme = /^https?:\/\//i;
+const socketScheme = /^wss?:\/\//i;
+
+export function supportsSocketIsolation() {
+  return "credentialless" in HTMLIFrameElement.prototype && "credentialless" in window;
+}
+
+export function isSocketOrigin(value) {
+  return typeof value === "string" && socketScheme.test(value);
+}
+
+function destination(value, scheme) {
+  if (typeof value !== "string" || value.length > 8192 || !scheme.test(value))
     throw new TypeError("Invalid URL");
   const url = new URL(value);
-  const space = addressSpace(url.hostname);
-  // HTTP and HTTPS are distinct grants. Fetch still enforces mixed-content rules.
   if (url.username || url.password || url.href.length > 8192)
     throw new TypeError("Invalid destination");
-  return { url, targetAddressSpace: space === "unknown" ? "public" : space };
+  return url;
+}
+
+export function socketDestination(value) {
+  const url = destination(value, socketScheme);
+  if (url.href.includes("#")) throw new TypeError("Invalid WebSocket URL");
+  return url;
 }
 
 export function normalizeOrigin(value) {
-  return destination(value).url.origin;
+  // Keep the four protocols separate, including their default ports.
+  return isSocketOrigin(value)
+    ? socketDestination(value).origin
+    : destination(value, httpScheme).origin;
 }
 
 export const requestLimit = 1024 ** 2;
@@ -50,7 +68,9 @@ const methods = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIO
 const reserved = /^(?:(?:cookie2?|host|origin|referer|content-length|connection|transfer-encoding|upgrade|set-cookie)$|proxy-|sec-|x-diffract-)/i;
 
 export function validate({ url: value, method, headers, body }) {
-  const { url, targetAddressSpace } = destination(value);
+  const url = destination(value, httpScheme);
+  const space = addressSpace(url.hostname);
+  const targetAddressSpace = space === "unknown" ? "public" : space;
   if (!methods.has(method) || !Array.isArray(headers) || headers.length > 32)
     throw new TypeError("Invalid request");
   if (body !== null && (!(body instanceof ArrayBuffer) || body.byteLength > requestLimit ||

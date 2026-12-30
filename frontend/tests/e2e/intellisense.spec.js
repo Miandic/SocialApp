@@ -74,8 +74,11 @@ test("the JS worker is lazy, distinguishes root from instance and reports non-bl
   expect(workers()).toHaveLength(0);
   await tab(page, "JavaScript").click();
   await page.keyboard.type("plugin.");
-  await expect(options(page)).toHaveText(["fetch", "openLink", "run", "container", "media"]);
+  await expect(options(page)).toHaveText(["fetch", "openLink", "run", "websocket", "container", "media"]);
   expect(workers()).toHaveLength(1);
+  await suggest(page, 'plugin.run("one", plugin => plugin.web', "websocket");
+  await suggest(page, 'const socket = plugin.websocket("wss://example.org"); socket.se', "send");
+  await suggest(page, 'plugin.websocket("wss://example.org").onmessage = event => event.da', "data");
   await suggest(page, "plugin.media.", "download");
   await expect(options(page)).toHaveText(["blob", "download", "info", "list", "pick", "url"]);
   await suggest(page, "plugin.container.", "popup");

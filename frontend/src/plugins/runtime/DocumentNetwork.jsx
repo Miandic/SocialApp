@@ -2,6 +2,8 @@ import { useImperativeHandle, useLayoutEffect, useReducer, useState } from "reac
 import ContextPopup from "../../shared/ContextPopup.jsx";
 import { t } from "../../shared/i18n.js";
 import { createNetwork } from "./network/index.js";
+import { isSocketOrigin, supportsSocketIsolation } from "./network/request.js";
+import { createSocket } from "./network/socket-transport.js";
 import { createPermissions, declaredOrigins, permissionKey } from "./permissions.js";
 import { NetworkActivity, NetworkPrompt } from "./NetworkPanels.jsx";
 
@@ -12,7 +14,6 @@ export default function DocumentNetwork({ documentKey, source, onReady, onMenu, 
   const [error, setError] = useState("");
   const [menu, setMenu] = useState(null);
   const [activity, setActivity] = useState(false);
-  const [started, setStarted] = useState(false);
   useImperativeHandle(activityRef, () => session ? () => setActivity(true) : null, [session]);
 
   useLayoutEffect(() => {
@@ -34,22 +35,25 @@ export default function DocumentNetwork({ documentKey, source, onReady, onMenu, 
         onError?.({ message });
         return;
       }
-      const permissions = createPermissions(key, origins, notify);
-      network = createNetwork({ key: documentKey ?? "preview", authorize: permissions.authorize, onChange: notify });
+      // Pin the transport and the scope of consent together for this document.
+      const isolateSockets = supportsSocketIsolation();
+      const permissions = createPermissions(key, origins, notify, isolateSockets);
+      network = createNetwork({
+        key: documentKey ?? "preview", authorize: permissions.authorize, onChange: notify,
+        createSocket: url => createSocket(url, isolateSockets),
+      });
       function revoke(clearSaved) {
         network.stop();
         permissions.revoke(clearSaved);
-        setStarted(true);
       }
       if (key) {
         window.addEventListener("storage", event => {
           if ((event.key === key || event.key === null) && event.newValue === null) revoke(false);
         }, { signal: lifetime.signal });
       }
-      setSession({ network, permissions, canRemember: !!key, revoke });
-      if (!permissions.beforeRun.length) setStarted(true);
+      setSession({ network, permissions, isolateSockets, canRemember: !!key, revoke });
       // The editor hides a pending preview until it can display a frame or a prompt.
-      else onReady?.();
+      if (permissions.beforeRun.length) onReady?.();
     }
     prepare();
     return () => {
@@ -61,9 +65,10 @@ export default function DocumentNetwork({ documentKey, source, onReady, onMenu, 
 
   if (error) return fallback ?? <div className="plugin-error" role="alert">{error}</div>;
   if (!session) return null;
-  const { network, permissions, canRemember } = session;
+  const { network, permissions, isolateSockets, canRemember } = session;
+  const beforeRun = permissions.beforeRun;
   const next = permissions.next();
-  const origins = started ? (next ? [next] : []) : permissions.beforeRun;
+  const origins = next ? [next] : beforeRun;
 
   return (
     <>
@@ -71,12 +76,10 @@ export default function DocumentNetwork({ documentKey, source, onReady, onMenu, 
         <NetworkPrompt
           key={JSON.stringify(origins)}
           origins={origins}
+          unisolated={!isolateSockets && origins.some(isSocketOrigin)}
           onMenu={onMenu}
           canRemember={canRemember}
-          onDecision={(allowed, remember) => {
-            permissions.decide(origins, allowed, remember);
-            setStarted(true);
-          }}
+          onDecision={(allowed, remember) => permissions.decide(origins, allowed, remember)}
         />
       )}
       {fallback ? (
@@ -85,7 +88,7 @@ export default function DocumentNetwork({ documentKey, source, onReady, onMenu, 
           event.preventDefault();
           setMenu({ x: event.clientX, y: event.clientY });
         }}>{fallback}</div>
-      ) : started && children(network, onMenu ?? setMenu, origins.length > 0)}
+      ) : beforeRun.length === 0 && children(network, onMenu ?? setMenu, origins.length > 0)}
       {menu && (
         <ContextPopup point={menu} className="msg-ctx-menu" close={() => setMenu(null)}>
           <button type="button" className="ctx-item view-control" onClick={() => {
@@ -98,6 +101,7 @@ export default function DocumentNetwork({ documentKey, source, onReady, onMenu, 
       )}
       {activity && (
         <NetworkActivity
+          isolateSockets={isolateSockets}
           stats={network.snapshot()}
           allowed={permissions.list(true)}
           denied={permissions.list(false)}

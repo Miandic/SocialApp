@@ -1,5 +1,6 @@
 import { activate, reserve } from "./limits.js";
 import { validate } from "./request.js";
+import { createSockets } from "./sockets.js";
 
 export { addressSpace, normalizeOrigin } from "./request.js";
 
@@ -29,12 +30,21 @@ async function readBody(response, signal, receive) {
   }
 }
 
-export function createNetwork({ key, authorize, onChange }) {
+export function createNetwork({ key, authorize, onChange, createSocket }) {
   const pending = new Map();
   const origins = new Set();
-  const stats = { requests: 0, sent: 0, received: 0, active: 0 };
+  const stats = { requests: 0, sockets: 0, activeSockets: 0, sent: 0, received: 0, active: 0 };
   let progress;
   let closed = false;
+  const sockets = createSockets({ key, authorize, createSocket, stats, origins, notify, reportProgress, canStart });
+
+  function canStart() {
+    return reserve(key) && pending.size + sockets.size - stats.active < 4;
+  }
+
+  function reportProgress() {
+    progress ??= setTimeout(notify, 200);
+  }
 
   function notify() {
     clearTimeout(progress);
@@ -45,6 +55,9 @@ export function createNetwork({ key, authorize, onChange }) {
   async function handle(data, send) {
     const id = data?.id;
     if (closed || !Number.isSafeInteger(id) || id < 0) return;
+    if (data.type === "socket") return sockets.handle(data, result => {
+      if (!closed) send({ type: "socketEvent", id, ...result });
+    });
     if (data.type === "abort") {
       pending.get(id)?.abort();
       return;
@@ -53,7 +66,7 @@ export function createNetwork({ key, authorize, onChange }) {
     const reply = result => {
       if (!closed) send({ type: "fetchResult", id, ...result });
     };
-    if (!reserve(key) || pending.size - stats.active >= 4)
+    if (!canStart())
       return reply({ error: "Request limit exceeded" });
 
     const controller = new AbortController();
@@ -88,7 +101,7 @@ export function createNetwork({ key, authorize, onChange }) {
       signal.throwIfAborted();
       const body = await readBody(response, signal, bytes => {
         stats.received += bytes;
-        progress ??= setTimeout(notify, 200);
+        reportProgress();
         return slot.charge(bytes, true);
       });
       const { status, statusText, headers } = response;
@@ -111,6 +124,7 @@ export function createNetwork({ key, authorize, onChange }) {
 
   function stop() {
     for (const controller of pending.values()) controller.abort();
+    sockets.stop();
   }
 
   return {

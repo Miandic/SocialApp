@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n.js";
-import { addressSpace } from "./network/index.js";
+import { addressSpace, isSocketOrigin } from "./network/request.js";
 import useDocumentMenu from "./useDocumentMenu.js";
 import "./NetworkPanels.css";
 
@@ -28,7 +28,7 @@ function AddressLabel({ host }) {
   return <span data-space={space}>{labels[space]}</span>;
 }
 
-function Destination({ url, permission }) {
+function Destination({ url, permission, unisolated }) {
   const { hostname, protocol, port } = url;
   const controller = useRef(null);
   const [busy, setBusy] = useState(false);
@@ -51,7 +51,7 @@ function Destination({ url, permission }) {
   return (
     <li>
       <div className="network-row">
-        <code dir="ltr">{protocol}//{hostname}:{port || (protocol === "https:" ? 443 : 80)}</code>
+        <code dir="ltr">{protocol}//{hostname}:{port || (protocol === "https:" || protocol === "wss:" ? 443 : 80)}</code>
         {permission && <strong>{permission}</strong>}
         {!permission && canResolve(url) && (
           <button type="button" className="btn btn-sm btn-outline" disabled={busy} onClick={resolve}>
@@ -60,6 +60,7 @@ function Destination({ url, permission }) {
         )}
       </div>
       <div aria-live="polite">
+        {unisolated && <div className="network-warning">{t("WebSocket without cookie isolation")}</div>}
         {!ips && <AddressLabel host={hostname} />}
         {ips?.length === 0 && t("Could not determine the address")}
         {ips?.map(ip => <div key={ip}><code>{ip}</code> · <AddressLabel host={ip} /></div>)}
@@ -72,13 +73,18 @@ function canResolve(url) {
   return addressSpace(url.hostname) === "unknown" && !url.hostname.startsWith("[") && !/^[\d.]+$/.test(url.hostname);
 }
 
-export function NetworkPrompt({ origins, onDecision, canRemember, onMenu }) {
+export function NetworkPrompt({ origins, onDecision, canRemember, onMenu, unisolated = false }) {
   const [remember, setRemember] = useState(false);
   const menu = useDocumentMenu(onMenu);
   const urls = origins.map(origin => new URL(origin));
   return (
     <section className="network-panel network-prompt" {...menu}>
-      <strong>{t("This message uses the internet. Do you trust this message?")}</strong>
+      <strong>{unisolated ? t("WebSocket without cookie isolation") : t("This message uses the internet. Do you trust this message?")}</strong>
+      {unisolated && (
+        <p className="network-warning" role="alert">
+          {t("Your browser may send cookies and connect using your existing account on the sites below.")}
+        </p>
+      )}
       <p>{t("Any script in this document can send its contents and your input to these destinations. They can see your IP address.")}</p>
       {urls.some(canResolve) && (
         <p>{t("Resolve sends the domain to Google Public DNS (dns.google), which sees your IP. Your browser may use a different address, including a local one.")}</p>
@@ -92,13 +98,15 @@ export function NetworkPrompt({ origins, onDecision, canRemember, onMenu }) {
       )}
       <div className="network-row">
         <button type="button" className="btn btn-sm" onClick={() => onDecision(false, canRemember && remember)}>{t("Deny access")}</button>
-        <button type="button" className="btn btn-sm btn-outline" onClick={() => onDecision(true, canRemember && remember)}>{t("Allow")}</button>
+        <button type="button" className="btn btn-sm btn-outline" onClick={() => onDecision(true, canRemember && remember)}>
+          {unisolated ? t("Allow without isolation") : t("Allow")}
+        </button>
       </div>
     </section>
   );
 }
 
-export function NetworkActivity({ stats, allowed, denied, onStop, onRevoke, onClose }) {
+export function NetworkActivity({ stats, allowed, denied, onStop, onRevoke, onClose, isolateSockets = true }) {
   const dialog = useRef(null);
   useEffect(() => {
     const element = dialog.current;
@@ -118,13 +126,18 @@ export function NetworkActivity({ stats, allowed, denied, onStop, onRevoke, onCl
       </div>
       <dl>
         <dt>{t("Requests")}</dt><dd>{stats.requests}</dd>
+        {stats.sockets > 0 && <>
+          <dt>{t("WebSocket connections")}</dt><dd>{stats.sockets}</dd>
+          <dt>{t("Active WebSockets")}</dt><dd>{stats.activeSockets}</dd>
+        </>}
         <dt>{t("Active connections")}</dt><dd>{stats.active}</dd>
         <dt>{t("Bytes sent")}</dt><dd>{stats.sent}</dd>
         <dt>{t("Bytes received")}</dt><dd>{stats.received}</dd>
       </dl>
       {permissions.size ? (
         <ul>{Array.from(permissions, ([origin, permission]) =>
-          <Destination key={origin} url={new URL(origin)} permission={permission} />)}</ul>
+          <Destination key={origin} url={new URL(origin)} permission={permission}
+            unisolated={!isolateSockets && isSocketOrigin(origin)} />)}</ul>
       ) : <p>{t("No destinations yet")}</p>}
       <div className="network-row">
         <button type="button" className="btn btn-sm btn-outline" onClick={onStop}>{t("Stop transfers")}</button>

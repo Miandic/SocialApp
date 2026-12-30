@@ -58,6 +58,33 @@ interface PluginContainer {
   onModeChange(listener: (mode: ContainerMode) => void): () => void;
 }
 
+interface PluginSocketEvents {
+  open: Event;
+  message: MessageEvent<string | ArrayBuffer>;
+  error: Event;
+  close: CloseEvent;
+}
+
+interface PluginSocket extends EventTarget {
+  readonly CONNECTING: 0;
+  readonly OPEN: 1;
+  readonly CLOSING: 2;
+  readonly CLOSED: 3;
+  readonly readyState: 0 | 1 | 2 | 3;
+  onopen: ((this: PluginSocket, event: Event) => void) | null;
+  onmessage: ((this: PluginSocket, event: PluginSocketEvents["message"]) => void) | null;
+  onerror: ((this: PluginSocket, event: Event) => void) | null;
+  onclose: ((this: PluginSocket, event: CloseEvent) => void) | null;
+  addEventListener<K extends keyof PluginSocketEvents>(type: K, listener: (this: PluginSocket, event: PluginSocketEvents[K]) => void, options?: boolean | AddEventListenerOptions): void;
+  addEventListener(type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions): void;
+  removeEventListener<K extends keyof PluginSocketEvents>(type: K, listener: (this: PluginSocket, event: PluginSocketEvents[K]) => void, options?: boolean | EventListenerOptions): void;
+  removeEventListener(type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | EventListenerOptions): void;
+  /** Отправляет до 256 КиБ текста или байтов после события open. */
+  send(data: string | ArrayBuffer | ArrayBufferView): void;
+  /** Отменяет подключение или закрывает соединение. Допустимые коды — 1000 и 3000–4999. */
+  close(code?: number, reason?: string): void;
+}
+
 interface PluginHost {
   readonly media: PluginMedia;
   readonly container: PluginContainer;
@@ -69,6 +96,11 @@ interface PluginHost {
    * @example plugin.fetch("https://example.org/data").then(response => response.json())
    */
   fetch(url: string | URL, options?: Pick<RequestInit, "method" | "headers" | "body" | "signal">): Promise<Response>;
+  /** Открывает WebSocket с разрешения пользователя. Укажите адрес в комментарии // @connect wss://example.org
+   * @example const socket = plugin.websocket("wss://example.org/live")
+   * socket.onopen = () => socket.send("Привет")
+   */
+  websocket(url: string | URL): PluginSocket;
   /** Выполняет код для отдельной вставки и возвращает результат обработчика.
    * @example plugin.run("card", plugin => plugin.id("play"))
    */

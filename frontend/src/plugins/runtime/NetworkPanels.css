@@ -15,6 +15,7 @@
 .network-panel > * + * { margin-top: 10px; }
 .network-panel p, .network-panel li { color: #bdbdc9; }
 .network-panel code { color: var(--text); font-size: 13px; }
+.network-panel .network-warning,
 .network-panel [data-space="loopback"],
 .network-panel [data-space="local"] { color: #ffc073; font-weight: 600; }
 

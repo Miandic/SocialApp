@@ -184,8 +184,8 @@ function Sandbox({
           if (data.action !== "speed") container.restore();
           requestAction(data, signal, setAction, reply, viewport.current);
         }
-      } else if (network && (data?.type === "fetch" || data?.type === "abort")) {
-        network.handle(data, reply => port1.postMessage(reply, reply.body ? [reply.body] : []));
+      } else if (network && (data?.type === "fetch" || data?.type === "abort" || data?.type === "socket")) {
+        network.handle(data, reply => port1.postMessage(reply, reply.body instanceof ArrayBuffer ? [reply.body] : []));
       } else if (onMenu && data?.type === "contextmenu") {
         if (container.restore()) return;
         const { x, y } = data;

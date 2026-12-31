@@ -130,7 +130,7 @@ test("Preview and Apply hide the panel only until the next editor session", asyn
   await enterEditor(page, "Emoji");
   await tab(page, "Plugins").tap();
   await button(panel(page), "Added").tap();
-  await button(panel(page), "Счётчик").tap();
+  await button(panel(page), "Локальный счётчик").tap();
   await button(page, "Apply").tap();
   await expect(panel(page)).toBeHidden();
   await button(page, "Return to text").tap();

@@ -89,7 +89,7 @@ test("one saved document combines three templates, previews and survives reload"
   await expect(messages(page)).toHaveCount(0);
   await expect(code(page)).toContainText("свет");
   await page.keyboard.insertText(" рядом ");
-  for (const name of ["Счётчик", "Открытка"]) {
+  for (const name of ["Локальный счётчик", "Открытка"]) {
     await button(page, "Plugins").click();
     await openAdded(page, name);
     await button(page, "Apply").click();
@@ -136,12 +136,12 @@ test("one saved document combines three templates, previews and survives reload"
   await expect(message.locator("iframe[inert]")).toHaveCount(1);
   await button(message, "Run").click();
   await expect(message.locator("iframe:not([inert])")).toHaveCount(1);
-  await expect(output(page).locator("b")).toHaveText("0");
-  await output(page).locator("button").click();
   await expect(output(page).locator("b")).toHaveText("1");
+  await output(page).locator("button").click();
+  await expect(output(page).locator("b")).toHaveText("2");
   await output(page).locator("button").click({ button: "right" });
   await button(page, "Restart").click();
-  await expect(output(page).locator("b")).toHaveText("0");
+  await expect(output(page).locator("b")).toHaveText("2");
   await messages(page).locator(".message-meta").click({ button: "right" });
   await button(page, "Edit a copy").click();
   await expect(code(page)).toContainText("<section");
@@ -167,7 +167,7 @@ test("saving a composed counter as a template preserves independent nested conte
   const page = await app.newPage(await app.createAccount("nested"));
   await openSaved(page);
   await openEditorLibrary(page);
-  await openAdded(page, "Счётчик");
+  await openAdded(page, "Локальный счётчик");
   await button(page, "Apply").click();
   await button(page, "Plugins").click();
   await button(page, "Mine").click();

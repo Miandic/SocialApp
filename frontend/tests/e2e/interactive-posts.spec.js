@@ -21,7 +21,7 @@ test("a combined snapshot gives readers an inert preview and a fresh instance on
   await input(writer).fill("Try again");
   await input(writer).press("ControlOrMeta+a");
   await button(writer, "Code editor").click();
-  for (const name of ["Волна", "Счётчик"]) {
+  for (const name of ["Волна", "Локальный счётчик"]) {
     await button(writer, "Plugins").click();
     await button(writer, "Added").click();
     await button(writer.locator(".plugin-grid"), name).click();
@@ -47,9 +47,9 @@ test("a combined snapshot gives readers an inert preview and a fresh instance on
   await frame.locator("button").click();
   await expect(frame.locator("b")).toHaveText("1");
   await post(writer).getByRole("button", { name: /View post/ }).click();
-  await expect(frame.locator("b")).toHaveText("0");
+  await expect(frame.locator("b")).toHaveText("1");
   await writer.locator('header [data-page="profile"]').click();
-  await expect(frame.locator("b")).toHaveText("0");
+  await expect(frame.locator("b")).toHaveText("1");
 
   async function expectStaticPreview() {
     const preview = post(reader).frameLocator("iframe[inert]");

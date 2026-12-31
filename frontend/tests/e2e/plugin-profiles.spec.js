@@ -144,5 +144,5 @@ test("the library links to the starter author's profile", async ({ app }) => {
   await page.getByRole("link", { name: "Plugin page" }).click();
   await expect(page.locator(".plugin-overview h1")).toHaveText("Волна");
   await page.locator(".release-info .plugin-link").click();
-  await expect(page.locator(".profile-plugins .plugin-card")).toHaveCount(22);
+  await expect(page.locator(".profile-plugins .plugin-card")).toHaveCount(23);
 });

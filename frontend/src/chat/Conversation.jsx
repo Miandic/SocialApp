@@ -11,7 +11,7 @@ import Composer from "./composer/Composer.jsx";
 import MessageContent from "./content/MessageContent.jsx";
 import { previewText } from "./content/parse.js";
 
-function Message({ msg, previous, mine, status, openMenu, group, stopped, chatId }) {
+function Message({ msg, previous, mine, status, openMenu, group, stopped, chatId, members }) {
   const { navigate, chat, user, trust } = useSession();
   const actions = useRef(null);
   const interactive = msg.message_type === "interactive";
@@ -60,6 +60,7 @@ function Message({ msg, previous, mine, status, openMenu, group, stopped, chatId
               actionsRef={actions}
               stopped={stopped}
               documentKey={`message:${user.id}:${msg.id}`}
+              stateContext={{ device: chat.device, keys: chat.keys, members }}
             />
           ) : interactive ? (
             source?.preview || t("Interactive message unavailable")
@@ -157,6 +158,7 @@ export default function Conversation({ chat, client, revision, back }) {
               openMenu={setMenu}
               group={chat.is_group}
               chatId={chat.id}
+              members={chat.members}
               stopped={stopped}
               mine={msg.sender_id === user.id}
               status={i === read ? "visible read" : i === mine ? "visible" : ""}

@@ -99,6 +99,7 @@ async function request(method, path, body = null, signal, expectedBytes) {
   if (!response.ok) {
     const error = new Error(data?.message || response.statusText || "Request failed");
     error.status = response.status;
+    error.apiCode = data?.error;
     throw error;
   }
   return data;
@@ -187,6 +188,10 @@ export const trust = {
 };
 
 // ─── Posts ───
+export function pluginState(kind, id, operation, signal) {
+  return request("POST", `/plugin-state/${kind}/${id}`, operation, signal);
+}
+
 export const posts = {
   create: (data) => request("POST", "/posts", data),
   get: (id) => request("GET", `/posts/${id}`),

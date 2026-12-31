@@ -2,8 +2,10 @@ import { scopeAttribute, scopeCSS, scopeSelector } from "../scope/css.js";
 import { localNames, owner } from "../scope/names.js";
 import { createFetch } from "./plugin-fetch.js";
 import { createMedia } from "./plugin-media.js";
+import { createState } from "./plugin-state.js";
 import { createWebSocket } from "./plugin-websocket.js";
 
+const state = createState(document.currentScript.hostPort);
 const { media, openLink } = createMedia(document.currentScript.media);
 const host = {
   fetch: createFetch(document.currentScript.hostPort),
@@ -15,8 +17,10 @@ const host = {
 
 // The runtime is bundled once into the sandbox. Nested runs occur when a user
 // saves a composed message as a new template and applies it again.
-function run(key, execute, parent) {
+function run(key, execute, parent, parentPath) {
   const names = localNames(key, parent);
+  // DOM prefixes can coincide for "a-b" and "a" > "b". Keep storage segments intact.
+  const path = [...parentPath, key];
   const selector = (input) => scopeSelector(String(input), names);
   const querySelector = (input) => document.querySelector(selector(input));
 
@@ -63,6 +67,7 @@ function run(key, execute, parent) {
   return execute(
     Object.freeze({
       ...host,
+      ...state(path),
       id: (name) => names.qualify(String(name)),
       className: (tokens) => names.attribute("class", String(tokens)),
       getElementById: (name) => document.getElementById(names.qualify(String(name))),
@@ -71,9 +76,11 @@ function run(key, execute, parent) {
       createElement,
       setHTML,
       addCSS,
-      run: (child, callback) => run(child, callback, names),
+      run: (child, callback) => run(child, callback, names, path),
     }),
   );
 }
 
-Object.defineProperty(globalThis, "plugin", { value: Object.freeze({ run, ...host }) });
+Object.defineProperty(globalThis, "plugin", {
+  value: Object.freeze({ ...host, ...state([]), run: (key, execute) => run(key, execute, null, []) }),
+});

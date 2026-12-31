@@ -13,7 +13,7 @@ export default function PublishedDocument(props) {
   return <PublishedInstance key={JSON.stringify(snapshot)} {...props} />;
 }
 
-function PublishedInstance({ source, title, autoRun = true, actionsRef, documentKey, onMenu, stopped }) {
+function PublishedInstance({ source, title, autoRun = true, actionsRef, documentKey, stateContext, onMenu, stopped }) {
   const root = useRef(null);
   const registration = useRef(null);
   const activity = useRef(null);
@@ -79,7 +79,7 @@ function PublishedInstance({ source, title, autoRun = true, actionsRef, document
   return (
     <div ref={root} style={{ minHeight: status === "hidden" ? height : 36 }}>
       {status !== "hidden" && mediaGate ? mediaGate : running || error ? (
-        <DocumentFrame key={attempt} documentKey={documentKey} source={source} title={t(title)} approvedMedia={approvedMedia}
+        <DocumentFrame key={attempt} documentKey={documentKey} stateContext={stateContext} source={source} title={t(title)} approvedMedia={approvedMedia}
           onError={fail} fallback={fallback} onMenu={onMenu} activityRef={activity} />
       ) : status === "hidden" ? source.preview : (
         <DocumentPreview source={source} title={t(title)} onMenu={onMenu} approvedMedia={approvedMedia}

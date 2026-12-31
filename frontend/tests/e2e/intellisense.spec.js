@@ -42,17 +42,18 @@ for (const narrow of [false, true]) {
     }
     await openEditorLibrary(page);
     await button(page, "Added").click();
-    await button(page.locator(".plugin-grid"), "Счётчик").click();
+    await button(page.locator(".plugin-grid"), "Локальный счётчик").click();
     await button(page, "Apply").click();
     const js = tab(page, "JavaScript");
     const code = page.locator(".cm-content");
     await activate(js);
     await expect(code).toContainText("button.onclick");
-    const original = await code.textContent();
+    // CodeMirror renders only the visible lines of longer templates.
+    const lastLine = code.locator(".cm-line").last();
     await page.keyboard.press("ControlOrMeta+End");
     await page.keyboard.press("Enter");
     await page.keyboard.type("// before");
-    await expect(code).toHaveText(original + "// before");
+    await expect(lastLine).toHaveText("// before");
     await button(page, "Preview").click();
     const counter = page.frameLocator('iframe[title="Preview"]').locator("button");
     await activate(counter);
@@ -62,7 +63,7 @@ for (const narrow of [false, true]) {
     // Send keys to the current focus. Locator.press would silently focus the editor.
     await expect(code).toBeVisible();
     await page.keyboard.type(" and after");
-    await expect(code).toHaveText(original + "// before and after");
+    await expect(lastLine).toHaveText("// before and after");
   });
 }
 
@@ -74,7 +75,9 @@ test("the JS worker is lazy, distinguishes root from instance and reports non-bl
   expect(workers()).toHaveLength(0);
   await tab(page, "JavaScript").click();
   await page.keyboard.type("plugin.");
-  await expect(options(page)).toHaveText(["fetch", "openLink", "run", "websocket", "container", "media"]);
+  await expect(options(page)).toHaveText([
+    "fetch", "openLink", "run", "websocket", "container", "events", "local", "media", "personal", "session", "shared",
+  ]);
   expect(workers()).toHaveLength(1);
   await suggest(page, 'plugin.run("one", plugin => plugin.web', "websocket");
   await suggest(page, 'const socket = plugin.websocket("wss://example.org"); socket.se', "send");
@@ -82,6 +85,12 @@ test("the JS worker is lazy, distinguishes root from instance and reports non-bl
   await suggest(page, "plugin.media.", "download");
   await expect(options(page)).toHaveText(["blob", "download", "info", "list", "pick", "url"]);
   await suggest(page, "plugin.container.", "popup");
+  await suggest(page, "plugin.local.", "get");
+  await expect(options(page)).toHaveText(["delete", "get", "set"]);
+  await suggest(page, "plugin.personal.sub", "subscribe");
+  await suggest(page, 'plugin.run("one", p => p.shared.subscribe("board", state => state.ver', "version");
+  await suggest(page, "plugin.session.get().then(session => session.part", "participants");
+  await suggest(page, "plugin.events.subscribe(0, page => page.sna", "snapshot");
   await suggest(page, 'plugin.run("one", (plugin) => { plugin.container.ex', "expand");
   await suggest(page, 'plugin.run("one", (plugin) => { plugin.media.pi', "pick");
   await suggest(page, 'plugin.run("one", (plugin) => { plugin.', "getElementById");

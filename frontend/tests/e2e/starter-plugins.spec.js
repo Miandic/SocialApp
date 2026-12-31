@@ -39,7 +39,7 @@ test("new libraries share stable public versions, with independent pins and no p
   const other = await pluginApi(request, await app.createAccount("pins"));
   const library = await user("GET");
   const standard = library.find((item) => item.is_default);
-  expect(library).toHaveLength(22);
+  expect(library).toHaveLength(23);
   expect(library.filter((item) => item.is_default)).toHaveLength(1);
   expect(standard).toMatchObject({
     name: "Стандартный текст",
@@ -55,7 +55,9 @@ test("new libraries share stable public versions, with independent pins and no p
     expect(item.author_id).toBe(standard.author_id);
     expect(item).not.toHaveProperty("js");
     const detail = await user("GET", "/" + item.id);
-    expect(detail.versions).toMatchObject([{ id: item.version_id, version: 1, stable: true }]);
+    const releases = item.name === "Локальный счётчик" ? [2, 1] : [1];
+    expect(detail.versions).toMatchObject(releases.map(version => ({ version, stable: true })));
+    expect(detail.versions[0].id).toBe(item.version_id);
     const source = await user("GET", "/" + item.id + "/versions/" + item.version_id);
     const template = describeTemplate(source);
     const values = Object.fromEntries(
@@ -89,14 +91,44 @@ test("new libraries share stable public versions, with independent pins and no p
   await user("DELETE", "/" + standard.id + "/library");
   expect(await user("GET", "/default")).toBeNull();
   const fresh = await pluginApi(request, account);
-  expect(await fresh("GET")).toHaveLength(20);
-  expect(await other("GET")).toHaveLength(22);
+  expect(await fresh("GET")).toHaveLength(21);
+  expect(await other("GET")).toHaveLength(23);
   const page = await app.newPage(account);
   await saved(page);
   await composer(page).fill("Без плагина");
   await composer(page).press("Enter");
   await expect(messages(page)).toContainText("Без плагина");
   await expect(messages(page).locator("iframe")).toHaveCount(0);
+});
+
+test("local and shared starter counters persist separately across two accounts", async ({ app }) => {
+  const author = await app.createAccount("counters");
+  const writer = await app.newPage(author);
+  const reader = await app.newPage(await app.createAccount("clicks"));
+  const frame = page => page.frameLocator(".post-card iframe:not([inert])");
+  const local = page => frame(page).getByRole("button", { name: /^Нравится/ });
+  const shared = page => frame(page).getByRole("button", { name: /^Вместе/ });
+
+  await button(writer, "Code editor").click();
+  await apply(writer, "Локальный счётчик");
+  await apply(writer, "Общий счётчик");
+  await button(writer, "Post").click();
+  await local(writer).click();
+  await expect(local(writer)).toHaveText("Нравится 1");
+  await expect(shared(writer)).toBeEnabled();
+
+  await reader.goto("/#/users/" + author.username);
+  await button(reader.locator(".post-card"), "Run").click();
+  await expect(local(reader)).toHaveText("Нравится 0");
+  await shared(reader).click();
+  await expect(shared(writer)).toHaveText("Вместе 1");
+  await Promise.all([shared(reader).click(), shared(writer).click()]);
+  for (const page of [writer, reader]) await expect(shared(page)).toHaveText("Вместе 3");
+
+  await reloadSignedIn(writer);
+  await expect(local(writer)).toHaveText("Нравится 1");
+  await expect(local(reader)).toHaveText("Нравится 0");
+  await expect(shared(writer)).toHaveText("Вместе 3");
 });
 
 test("selected markup and combined effects survive editing, preview, sending and reload", async ({ app }) => {

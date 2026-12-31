@@ -75,7 +75,7 @@ test("Back unwinds settings and library while the arrow returns directly to text
   const added = button(page, "Added");
   await added.tap();
   const cards = panel.locator(".plugin-grid");
-  const counter = button(cards, "Счётчик");
+  const counter = button(cards, "Локальный счётчик");
   await counter.scrollIntoViewIfNeeded();
   const scrollPosition = () => cards.evaluate((element) => element.scrollTop);
   const offset = await scrollPosition();
@@ -120,7 +120,7 @@ for (const height of [410, 320]) {
     }
     await tab(panel, "Plugins").tap();
     await button(page, "Added").tap();
-    await button(page.locator(".plugin-grid"), "Счётчик").tap();
+    await button(page.locator(".plugin-grid"), "Локальный счётчик").tap();
     const input = page.getByLabel("Текст", { exact: true });
     await input.tap();
     await input.fill("Проверка");

@@ -22,7 +22,7 @@ async function tapCounter(frame, expected, selector = "button") {
 async function applyCounter(page) {
   await openEditorLibrary(page, { touch: true });
   await button(page, "Added").tap();
-  await button(page.locator(".plugin-grid"), "Счётчик").tap();
+  await button(page.locator(".plugin-grid"), "Локальный счётчик").tap();
   await tapCounter(page.locator('iframe[title="Sample"]'), 1);
   await button(page, "Apply").tap();
   await button(page, "Preview").tap();

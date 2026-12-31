@@ -57,7 +57,7 @@ for (const chat of [true, false]) {
       await page.keyboard.insertText("!");
       await activate(button(panel, "Added"));
       if (mobile) {
-        const counter = button(panel, "Счётчик");
+        const counter = button(panel, "Локальный счётчик");
         await counter.scrollIntoViewIfNeeded();
         const label = counter.locator("strong");
         expect(await label.evaluate(node => node.clientHeight >= node.scrollHeight)).toBe(true);

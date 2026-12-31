@@ -226,8 +226,8 @@ for (const deviceScaleFactor of [1, 2, 3]) {
     const page = await savedPage(app, "counter", { ...portrait, deviceScaleFactor });
     await openSheet(page);
     await button(page, "Added").tap();
-    await button(page.locator(".plugin-grid"), "Счётчик").tap();
-    const heading = page.getByRole("heading", { name: "Счётчик", exact: true });
+    await button(page.locator(".plugin-grid"), "Локальный счётчик").tap();
+    const heading = page.getByRole("heading", { name: "Локальный счётчик", exact: true });
     const caption = "Нравится эта публикация ".repeat(4).trim();
     for (const text of ["Нравится", caption]) {
       if (text === caption) await page.getByLabel("Текст", { exact: true }).fill(text);

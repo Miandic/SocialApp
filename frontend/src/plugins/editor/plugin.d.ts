@@ -85,7 +85,120 @@ interface PluginSocket extends EventTarget {
   close(code?: number, reason?: string): void;
 }
 
+type PluginJSON = null | boolean | number | string | PluginJSON[] | { [key: string]: PluginJSON };
+interface PluginStateError extends Error {
+  readonly code: string;
+}
+type PluginStateErrorHandler = (error: PluginStateError) => void;
+interface PluginVersion {
+  version: number;
+}
+interface PluginSharedValue extends PluginVersion {
+  value: PluginJSON;
+}
+interface PluginStorage {
+  /** Возвращает значение или null, если ключ отсутствует.
+   * @example const volume = (await plugin.local.get("volume")) ?? 1
+   */
+  get(key: string): Promise<PluginJSON>;
+  /** Сохраняет JSON и возвращает новую версию. */
+  set(key: string, value: PluginJSON, version?: number): Promise<PluginVersion>;
+  /** Удаляет значение. */
+  delete(key: string, version?: number): Promise<PluginVersion>;
+}
+interface PluginPersonal extends PluginStorage {
+  /** Передаёт текущее значение и изменения. Возвращает функцию отписки.
+   * @example const stop = plugin.personal.subscribe("progress", render)
+   */
+  subscribe(key: string, handler: (value: PluginJSON) => void, onError?: PluginStateErrorHandler): () => void;
+}
+interface PluginShared {
+  /** Чтение доступно и зрителям. Для отсутствующего ключа value равно null.
+   * @example const { value, version } = await plugin.shared.get("board")
+   */
+  get(key: string): Promise<PluginSharedValue>;
+  /** Если указана версия, запись пройдёт только при её совпадении.
+   * @example await plugin.shared.set("board", nextBoard, version)
+   */
+  set(key: string, value: PluginJSON, version?: number): Promise<PluginVersion>;
+  /** При несовпадении указанной версии значение сохранится. */
+  delete(key: string, version?: number): Promise<PluginVersion>;
+  /** Передаёт текущее состояние и изменения. Возвращает функцию отписки.
+   * @example const stop = plugin.shared.subscribe("board", ({ value }) => render(value))
+   */
+  subscribe(key: string, handler: (state: PluginSharedValue) => void, onError?: PluginStateErrorHandler): () => void;
+}
+interface PluginRights {
+  write: boolean;
+  emit: boolean;
+}
+interface PluginRules extends PluginRights {
+  maxPlayers: number;
+  open: boolean;
+  onDisconnect: "wait" | "transfer" | "end";
+  overflow: "reject" | "dropOldest";
+}
+interface PluginSessionInfo {
+  authorId: string;
+  userId: string;
+  hostId: string;
+  participants: (PluginRights & { userId: string })[];
+  rules: PluginRules;
+  ended: boolean;
+}
+interface PluginSession {
+  /** Возвращает сведения о сессии без вступления.
+   * @example const { userId, hostId } = await plugin.session.get()
+   */
+  get(): Promise<PluginSessionInfo>;
+  /** Занимает место в сессии. */
+  join(): Promise<PluginSessionInfo>;
+  /** Освобождает место в сессии. */
+  leave(): Promise<PluginSessionInfo>;
+  /** Хост задаёт правила и права новых участников.
+   * @example await plugin.session.configure({ open: true, maxPlayers: 4, write: false, emit: true })
+   */
+  configure(rules: Partial<PluginRules>): Promise<PluginSessionInfo>;
+  /** Хост меняет права участника на запись и отправку событий. */
+  setPermissions(userId: string, rights: PluginRights): Promise<PluginSessionInfo>;
+  /** Передаёт роль хоста участнику. */
+  transferHost(userId: string): Promise<PluginSessionInfo>;
+  /** Завершает сессию. */
+  end(): Promise<PluginSessionInfo>;
+  /** Передаёт сведения о сессии и изменения. Возвращает функцию отписки. */
+  subscribe(handler: (session: PluginSessionInfo) => void, onError?: PluginStateErrorHandler): () => void;
+}
+interface PluginEventPage {
+  events: { seq: number; userId: string; type: string; data: PluginJSON }[];
+  snapshot: { through: number; value: PluginJSON } | null;
+  /** Номер последнего события, удалённого при переполнении, или 0. */
+  droppedThrough: number;
+  hasMore: boolean;
+}
+interface PluginEvents {
+  /** Добавляет событие. Для повтора одной операции передайте тот же UUID.
+   * @example const { seq } = await plugin.events.append("vote", { choice: 2 })
+   */
+  append(type: string, data: PluginJSON, actionId?: string): Promise<{ seq: number }>;
+  /** Возвращает страницу событий после указанного номера. По умолчанию отсчёт с нуля. */
+  read(after?: number): Promise<PluginEventPage>;
+  /** Передаёт страницы событий после указанного номера. Возвращает функцию отписки.
+   * @example const stop = plugin.events.subscribe(0, page => render(page.events))
+   */
+  subscribe(after: number, handler: (page: PluginEventPage) => void, onError?: PluginStateErrorHandler): () => void;
+  /** Заменяет события до номера through включительно снимком. */
+  compact(through: number, value: PluginJSON): Promise<{ through: number }>;
+}
+
 interface PluginHost {
+  /** Данные текущего пользователя на этом устройстве. */
+  readonly local: PluginStorage;
+  /** Личные данные с синхронизацией между устройствами. */
+  readonly personal: PluginPersonal;
+  /** Общее состояние вставки и версии значений. */
+  readonly shared: PluginShared;
+  readonly events: PluginEvents;
+  readonly session: PluginSession;
   readonly media: PluginMedia;
   readonly container: PluginContainer;
   /** По нажатию запрашивает подтверждение перехода по HTTP(S) или внутренней ссылке.

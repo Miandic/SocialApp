@@ -7,6 +7,7 @@ import containerScript from "./frame-container.js?raw";
 import playerScript from "./frame-player.js?raw";
 import playerStyle from "./frame-player.css?raw";
 import { createContainerHost } from "./containerHost.js";
+import { createStateHost } from "./state/host.js";
 import "./container.css";
 import SpeedPopup from "./SpeedPopup.jsx";
 import { useVolumePopup } from "./VolumePopup.jsx";
@@ -70,6 +71,8 @@ export default function DocumentFrame(props) {
 
 function Sandbox({
   source,
+  documentKey,
+  stateContext,
   network,
   prompting,
   title = t("Interactive message"),
@@ -137,6 +140,7 @@ function Sandbox({
     const controller = new AbortController();
     const gesture = createGesture();
     const { signal } = controller;
+    let stateHost;
     const container = createContainerHost({
       viewport: viewport.current, port: port1, gesture, signal, onExtent: setExtentBelow,
       promptOpen,
@@ -184,6 +188,9 @@ function Sandbox({
           if (data.action !== "speed") container.restore();
           requestAction(data, signal, setAction, reply, viewport.current);
         }
+      } else if (!previewOnly && data?.type === "state") {
+        stateHost ??= createStateHost(documentKey, stateContext, signal, reply => port1.postMessage(reply));
+        stateHost.handle(data);
       } else if (network && (data?.type === "fetch" || data?.type === "abort" || data?.type === "socket")) {
         network.handle(data, reply => port1.postMessage(reply, reply.body instanceof ArrayBuffer ? [reply.body] : []));
       } else if (onMenu && data?.type === "contextmenu") {

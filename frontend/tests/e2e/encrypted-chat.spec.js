@@ -35,7 +35,7 @@ test("switching accounts in one browser keeps distinct identities, registrations
   await openEditorLibrary(page);
   const button = name => page.getByRole("button", { name, exact: true });
   await button("Added").click();
-  await button("Счётчик").click();
+  await button("Локальный счётчик").click();
   await button("Apply").click();
   await button("Send").click();
   await expect(page.frameLocator(".message iframe").locator("b")).toHaveText("0");
@@ -73,7 +73,7 @@ test("a missing copy on a pending device is explained separately from a broken p
   const button = (name) => pending.getByRole("button", { name, exact: true });
   await openEditorLibrary(pending);
   await button("Added").click();
-  await button("Счётчик").click();
+  await button("Локальный счётчик").click();
   await button("Apply").click();
   await button("Send").click();
   await expect(pending.locator(".message-text")).toContainText("Confirm this device");

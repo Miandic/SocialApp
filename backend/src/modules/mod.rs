@@ -5,6 +5,7 @@ pub mod messenger;
 pub mod mls;
 pub mod notifications;
 pub mod plugins;
+pub mod plugin_state;
 pub mod posts;
 pub mod search;
 pub mod trust;

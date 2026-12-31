@@ -1,0 +1,8 @@
+**
+!backend/Cargo.toml
+!backend/Cargo.lock
+!backend/build.rs
+!backend/src/**
+!backend/migrations/**
+!mls-wire/Cargo.toml
+!mls-wire/src/**

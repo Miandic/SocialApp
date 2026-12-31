@@ -1,0 +1,79 @@
+.df-player {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  background: #101117;
+  border-radius: 12px;
+  container-type: inline-size;
+  color: #f5f6fa;
+  overflow: hidden;
+}
+.df-player > audio { display: none !important; }
+.df-player > video[data-df] {
+  width: 100%;
+  min-height: 0;
+  object-fit: contain;
+  max-height: 292px;
+  cursor: pointer;
+}
+.df-bar {
+  display: flex;
+  align-items: center;
+  padding: 0 6px 4px;
+  gap: 2px;
+}
+.df-control {
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: 600 14px/1 system-ui;
+  cursor: pointer;
+  min-width: 40px;
+  height: 40px;
+  padding: 0 6px;
+}
+.df-control svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.df-bar > button:first-child { background: #5956de; border-radius: 50%; }
+.df-bar > button:first-child svg { fill: currentColor; stroke: none; }
+.df-control:hover { background: #ffffff19; }
+.df-time {
+  margin: 0 auto 0 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #dadbe9;
+}
+.df-seek { margin: 0 12px; height: 26px; accent-color: #9c9bff; cursor: pointer; }
+@container (max-width: 275px) {
+  .df-time { display: none; }
+  .df-bar { justify-content: space-between; flex-wrap: wrap; }
+}
+html.df-viewing { overflow: hidden !important; }
+.df-viewing body { visibility: hidden; }
+.df-active {
+  position: fixed;
+  inset: 0;
+  visibility: visible;
+  z-index: 1;
+  background: #14151d;
+  color: #fff;
+}
+.df-player.df-active > video { flex: 1; max-height: none; }
+.df-active .df-bar { padding-bottom: 8px; }
+.df-active .df-bar > button:last-child { display: none; }
+.df-photo { cursor: zoom-in; }
+.df-viewer { display: flex; align-items: center; justify-content: space-between; padding: 8px; }
+.df-viewer img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.df-viewer button { position: relative; background: #111827b8; border-radius: 50%; }

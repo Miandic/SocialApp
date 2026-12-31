@@ -27,29 +27,20 @@ impl std::fmt::Display for NotificationType {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct NotificationResponse {
     pub id: Uuid,
     pub notification_type: String,
     pub data: serde_json::Value,
-    pub is_read: bool,
-    pub created_at: DateTime<Utc>,
-}
-
-/// All columns required for sqlx to deserialize the full DB row.
-#[allow(dead_code)]
-#[derive(Debug, sqlx::FromRow)]
-pub struct NotificationRow {
-    pub id: Uuid,
-    pub user_id: Uuid, // owner — checked in handlers, not re-read after query
-    pub notification_type: String,
-    pub data: serde_json::Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<serde_json::Value>,
     pub is_read: bool,
     pub created_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct NotificationsQuery {
+    pub device_id: Option<Uuid>,
     pub offset: Option<i64>,
     pub limit: Option<i64>,
     pub unread_only: Option<bool>,

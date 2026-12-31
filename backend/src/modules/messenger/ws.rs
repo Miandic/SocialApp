@@ -8,6 +8,7 @@ use axum::{
 use futures::{SinkExt, StreamExt};
 use jsonwebtoken::{decode, DecodingKey, Validation};
 use serde::Deserialize;
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::middleware::auth::{Claims, TokenType};
@@ -86,9 +87,15 @@ async fn handle_socket(
 
     tracing::info!("WS connected: {username} / connection {connection_id}");
 
-    // Forward hub messages → WebSocket
+    // A reconnect can replace this device in the hub while a write is in flight.
+    // Keep acknowledgements on the originating socket even in that case.
+    let (replies, mut reply_rx) = mpsc::unbounded_channel();
     let mut send_task = tokio::spawn(async move {
-        while let Some(msg) = hub_rx.recv().await {
+        loop {
+            let Some(msg) = (tokio::select! {
+                reply = reply_rx.recv() => reply,
+                event = hub_rx.recv() => event,
+            }) else { break };
             let text = match serde_json::to_string(&msg) {
                 Ok(s) => s,
                 Err(e) => {
@@ -114,6 +121,7 @@ async fn handle_socket(
                         handle_client_message(
                             &recv_state,
                             &hub,
+                            &replies,
                             user_id,
                             device_id,
                             &username_clone,
@@ -147,9 +155,24 @@ async fn chat_member_ids(state: &AppState, chat_id: Uuid) -> Vec<Uuid> {
     }
 }
 
+async fn message_result(
+    hub: &ConnectionHub,
+    replies: &mpsc::UnboundedSender<WsServerMessage>,
+    sender_id: Uuid,
+    request_id: Option<Uuid>,
+    error: Option<&str>,
+) {
+    if let Some(request_id) = request_id {
+        let _ = replies.send(WsServerMessage::MessageResult { request_id, ok: error.is_none() });
+    } else if let Some(message) = error {
+        hub.send_to_user(sender_id, WsServerMessage::Error { message: message.into() }).await;
+    }
+}
+
 async fn handle_client_message(
     state: &AppState,
     hub: &ConnectionHub,
+    replies: &mpsc::UnboundedSender<WsServerMessage>,
     sender_id: Uuid,
     sender_device_id: Option<Uuid>,
     sender_username: &str,
@@ -158,20 +181,17 @@ async fn handle_client_message(
     match msg {
         WsClientMessage::SendMessage {
             chat_id,
+            request_id,
+            media_ids,
             payload,
             message_type,
         } => {
+            let reply = |error| message_result(hub, replies, sender_id, request_id, error);
             if !MessengerRepo::is_chat_member(&state.db, chat_id, sender_id)
                 .await
                 .unwrap_or(false)
             {
-                hub.send_to_user(
-                    sender_id,
-                    WsServerMessage::Error {
-                        message: "Not a member of this chat".into(),
-                    },
-                )
-                .await;
+                reply(Some("Not a member of this chat")).await;
                 return;
             }
 
@@ -180,16 +200,18 @@ async fn handle_client_message(
             let (sender_device_id, device_ciphertexts) = match (payload, sender_device_id) {
                 (MessagePayload::Plain { encrypted_content, nonce }, _) if state.config.plain_web_chat => {
                     let stored = match MessengerRepo::store_message(
-                        &state.db, chat_id, sender_id, &encrypted_content, &nonce, msg_type,
+                        &state.db, chat_id, sender_id, &encrypted_content, &nonce, msg_type, &media_ids,
                     )
                     .await
                     {
                         Ok(message) => message,
                         Err(e) => {
                             tracing::error!("Failed to store message: {e}");
+                            reply(Some("Message could not be saved")).await;
                             return;
                         }
                     };
+                    reply(None).await;
                     let member_ids = chat_member_ids(state, chat_id).await;
                     hub.send_to_users(
                         &member_ids,
@@ -215,13 +237,7 @@ async fn handle_client_message(
                     (device_id, device_ciphertexts)
                 }
                 _ => {
-                    hub.send_to_user(
-                        sender_id,
-                        WsServerMessage::Error {
-                            message: "Message format does not match the browser chat mode".into(),
-                        },
-                    )
-                    .await;
+                    reply(Some("Message format does not match the browser chat mode")).await;
                     return;
                 }
             };
@@ -233,16 +249,19 @@ async fn handle_client_message(
                 sender_device_id,
                 msg_type,
                 &device_ciphertexts,
+                &media_ids,
             )
             .await
             {
                 Ok(m) => m,
                 Err(e) => {
                     tracing::error!("Failed to store message: {e}");
+                    reply(Some("Message could not be saved")).await;
                     return;
                 }
             };
 
+            reply(None).await;
             let member_ids = chat_member_ids(state, chat_id).await;
 
             // Fetch the sender's identity key once so every recipient can
@@ -402,6 +421,49 @@ async fn handle_client_message(
                     )
                     .await;
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn acknowledgements_are_socket_local_and_legacy_errors_still_work() {
+        let hub = ConnectionHub::new();
+        let user = Uuid::new_v4();
+        let mut other = hub.register(user, Uuid::new_v4()).await;
+        let (replies, mut rx) = mpsc::unbounded_channel();
+        let id = Uuid::new_v4();
+        for error in [None, Some("failed")] {
+            message_result(&hub, &replies, user, Some(id), error).await;
+            assert_eq!(serde_json::to_value(rx.try_recv().unwrap()).unwrap(),
+                json!({"type":"message_result", "request_id":id, "ok":error.is_none()}));
+            assert!(other.try_recv().is_err());
+        }
+        message_result(&hub, &replies, user, None, None).await;
+        assert!(other.try_recv().is_err());
+        message_result(&hub, &replies, user, None, Some("failed")).await;
+        assert!(matches!(other.try_recv(), Ok(WsServerMessage::Error { .. })));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn request_id_is_optional_for_both_payloads() {
+        for mut body in [json!({"encrypted_content":"text","nonce":"n"}),
+                         json!({"device_ciphertexts":[]})] {
+            body["type"] = json!("send_message");
+            body["chat_id"] = json!(Uuid::new_v4());
+            for expected in [None, Some(Uuid::new_v4())] {
+                if let Some(id) = expected {
+                    body["media_ids"] = json!([Uuid::new_v4()]);
+                    body["request_id"] = json!(id);
+                }
+                let msg: WsClientMessage = serde_json::from_value(body.clone()).unwrap();
+                assert!(matches!(msg, WsClientMessage::SendMessage { request_id, .. } if request_id == expected));
             }
         }
     }

@@ -1,0 +1,355 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data: blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta http-equiv="x-dns-prefetch-control" content="off" />
+    <style>
+      /* PLAYER_STYLE */
+      body {
+        box-sizing: border-box;
+        overflow: hidden;
+        color-scheme: dark;
+        font:
+          14px/1.5 system-ui,
+          sans-serif;
+        color: #eee;
+        padding: 6px 3px;
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      button,
+      input {
+        font: inherit;
+      }
+      img,
+      audio,
+      canvas,
+      video {
+        max-width: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <script>
+      // Static bootstrap. The source arrives after load and never becomes part of the frame URL.
+      window.addEventListener("message", function initialize(event) {
+        if (event.source !== parent || !event.ports[0]) return;
+        window.removeEventListener("message", initialize);
+        const port = event.ports[0];
+        setInterval(() => port.postMessage({ type: "heartbeat" }), 1500);
+        const { menu, token } = event.data;
+        // Bind before running any user script. A plugin can patch MessagePort
+        // methods but cannot observe or mint this channel's click proof.
+        const send = port.postMessage.bind(port);
+        // Chrome may omit contextmenu on a held button. Recognize the same
+        // gesture for native touches and for the scaled viewport fallback.
+        let press, held = false;
+        function cancelPress() {
+          clearTimeout(press?.timer);
+          press = null;
+        }
+        function touch(type, x, y) {
+          if (type === "pointermove") {
+            if (press && Math.hypot(x - press.x, y - press.y) > 10) cancelPress();
+            return;
+          }
+          cancelPress();
+          if (type !== "pointerdown") return;
+          held = false;
+          press = {
+            x, y,
+            timer: setTimeout(() => {
+              held = true;
+              port.postMessage({ type: "contextmenu", x, y });
+            }, 500),
+          };
+        }
+        // A touch stays on its initial target until release or cancellation,
+        // even if the browser starts scrolling and stops sending coordinates.
+        const contacts = new Map();
+        let drag;
+        function forward({ data }) {
+          const { type, pointerId, pointerType, isPrimary, x, y } = data;
+          if (type === "scroll") return window.scrollTo(0, data.top);
+          if (type !== "click" && !type.startsWith("pointer")) return;
+          if (menu && pointerType === "touch" && isPrimary && type !== "click") touch(type, x, y);
+          const target = contacts.get(pointerId) ?? (type !== "pointercancel" && document.elementFromPoint(x, y));
+          if (type === "pointerup" || type === "pointercancel") contacts.delete(pointerId);
+          if (!target) return;
+          if (isPrimary && pointerType === "touch") {
+            const gallery = target.closest("[data-media-gallery]");
+            if (type === "pointerdown" && gallery) drag = { start: x, left: gallery.scrollLeft };
+            if (type === "pointermove" && drag && gallery) gallery.scrollLeft = drag.left + drag.start - x;
+            if (type === "pointerup" || type === "pointercancel") drag = null;
+          }
+          if (type === "pointerdown" && pointerType === "touch") contacts.set(pointerId, target);
+          if (type === "click") {
+            if ((held && pointerType === "touch") || target.closest(":disabled")) return;
+            target.focus?.({ preventScroll: true });
+          }
+          const proceed = target.dispatchEvent(new PointerEvent(type, {
+            bubbles: true, cancelable: type !== "pointercancel", composed: true, view: window,
+            clientX: x, clientY: y, pointerId, pointerType, isPrimary,
+            button: data.button, buttons: data.buttons, pressure: data.pressure, detail: data.detail,
+          }));
+          if (proceed && type === "click" && target.matches("audio[controls], video[controls]")) {
+            if (target.paused) target.play().catch(() => {});
+            else target.pause();
+          }
+        }
+        // Native events stop at the iframe. Only forward trusted gestures, never actions.
+        if (menu) {
+          window.addEventListener(
+            "contextmenu",
+            (event) => {
+              if (!event.isTrusted) return;
+              event.preventDefault();
+              cancelPress();
+              if (held) return;
+              held = event.pointerType === "touch";
+              port.postMessage({ type: "contextmenu", x: event.clientX, y: event.clientY });
+            },
+            true,
+          );
+          for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
+            window.addEventListener(type, (event) => {
+              if (!event.isTrusted) return;
+              if (type === "pointerdown") {
+                held = false;
+                port.postMessage({ type: "dismiss" });
+              }
+              if (event.pointerType === "touch" && event.isPrimary)
+                touch(type, event.clientX, event.clientY);
+            }, true);
+          }
+          for (const type of ["mousedown", "click"]) {
+            window.addEventListener(type, (event) => {
+              if (held && event.isTrusted && event.detail) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+              }
+            }, true);
+          }
+        }
+        window.addEventListener("click", event => {
+          if (event.isTrusted) send({ type: "gesture", token });
+        }, true);
+        port.onmessage = ({ data }) => {
+          if (data.type !== "render") return;
+          port.onmessage = forward;
+          render(data);
+        };
+        /* FRAME_HELPERS */
+        function render({ html, css, js, runtime, scriptError, previewOnly, staticDocument, files, labels }) {
+          const fail = (message, line, column) =>
+            port.postMessage({ error: String(message).slice(0, 180), line, column });
+          window.addEventListener("error", (event) =>
+            fail(event.message || scriptError, event.lineno, event.colno),
+          );
+          window.addEventListener("unhandledrejection", (event) => fail(event.reason));
+          const resources = new Map();
+          const revoke = URL.revokeObjectURL.bind(URL);
+          for (const file of files) {
+            if (file.blob) file.url = URL.createObjectURL(file.blob);
+            resources.set("media:" + file.ref, file);
+          }
+          const urls = files.map(file => file.url).filter(Boolean);
+          window.addEventListener("pagehide", () => {
+            for (const url of urls) revoke(url);
+          });
+          const pending = new Map();
+          let sequence = 0;
+          function action(fields) {
+            return new Promise(resolve => {
+              const id = ++sequence;
+              pending.set(id, resolve);
+              send({ type: "action", id, ...fields });
+            });
+          }
+          port.addEventListener("message", ({ data }) => {
+            if (data.type !== "actionResult") return;
+            pending.get(data.id)?.(data.result);
+            pending.delete(data.id);
+          });
+          const container = createContainer(port, action);
+          window.addEventListener("keydown", event => {
+            if (event.isTrusted && !event.repeat && (event.key === "Enter" || event.key === " ") &&
+                event.target.matches?.("img.df-photo[role=button]")) {
+              send({ type: "gesture", token });
+            }
+            if (event.isTrusted && event.key === "Escape" && container.getMode() !== "inline") {
+              event.preventDefault();
+              container.restore();
+            }
+          }, true);
+          function link(event) {
+            const anchor = event.target.closest("a, area");
+            if (!anchor) return;
+            event.preventDefault();
+            if (event.type !== "click") return;
+            const url = anchor.getAttribute("href")?.trim();
+            if (!url) return;
+            const file = resources.get(url);
+            if (file?.blob) {
+              action({ action: "download", blob: file.blob, name: anchor.getAttribute("download") || file.name });
+            } else if (!url.startsWith("media:")) action({ action: "open", url });
+          }
+          document.addEventListener("click", link, true);
+          document.addEventListener("auxclick", link, true);
+          document.addEventListener("submit", (event) => event.preventDefault(), true);
+          try {
+            if (previewOnly) {
+              // Tighten the fixed bootstrap policy before parsing any user markup.
+              // Only our already-running bootstrap can handle native controls.
+              const policy = document.createElement("meta");
+              policy.httpEquiv = "Content-Security-Policy";
+              policy.content = "script-src 'none'";
+              document.head.append(policy);
+              document.body.inert = true;
+            } else {
+              const api = document.createElement("script");
+              api.hostPort = port;
+              api.container = container;
+              api.media = { files, action };
+              api.textContent = runtime;
+              document.head.append(api);
+              delete api.hostPort;
+              delete api.container;
+              delete api.media;
+              api.remove();
+            }
+            const template = document.createElement("template");
+            template.innerHTML = html;
+            template.content
+              .querySelectorAll("meta, base, link, iframe, object, embed, script")
+              .forEach((el) => el.remove());
+            let allowControls = false;
+            if (previewOnly) {
+              // Detect actual event attributes on the parsed elements. Text and
+              // quoted attribute values never count as executable markup.
+              let hasHandlers = false;
+              template.content.querySelectorAll("template, animate, animateMotion, animateTransform, set, discard")
+                .forEach(el => el.remove());
+              for (const element of template.content.querySelectorAll("*")) {
+                for (const attr of Array.from(element.attributes)) {
+                  if (attr.localName.startsWith("on")) {
+                    if (attr.localName in element && attr.value.trim()) hasHandlers = true;
+                    element.removeAttributeNode(attr);
+                  } else if (/^(autofocus|autoplay|accesskey)$/i.test(attr.localName)) {
+                    element.removeAttributeNode(attr);
+                  }
+                }
+              }
+              if (hasHandlers) port.postMessage({ type: "handlers" });
+              allowControls = staticDocument && !hasHandlers;
+              template.content.querySelectorAll("input, select, textarea, button, [contenteditable]")
+                .forEach(element => { element.inert = true; });
+            }
+            function resolveCSS(text) {
+              return text.replace(/url\(\s*(["']?)(media:[\da-f-]+)\1\s*\)/gi, (original, quote, key) => {
+                const file = resources.get(key);
+                return file?.url ? 'url("' + file.url + '")' : original;
+              });
+            }
+            for (const element of template.content.querySelectorAll("[src], [poster], [style], style, [data-media-name], [data-media-gallery]")) {
+              for (const attr of ["src", "poster"]) {
+                const file = resources.get(element.getAttribute(attr));
+                if (file?.url) element.setAttribute(attr, file.url);
+              }
+              if (element.hasAttribute("style")) element.setAttribute("style", resolveCSS(element.getAttribute("style")));
+              if (element.localName === "style") element.textContent = resolveCSS(element.textContent);
+              const named = resources.get(element.getAttribute("data-media-name"));
+              if (named) element.textContent = named.name;
+              const gallery = element.getAttribute("data-media-gallery");
+              if (gallery) {
+                for (const key of gallery.split(/\s+/)) {
+                  const file = resources.get(key);
+                  if (!file?.url) continue;
+                  const image = document.createElement("img");
+                  image.src = file.url;
+                  image.alt = file.name;
+                  if (element.hasAttribute("data-df")) image.setAttribute("data-df", element.getAttribute("data-df"));
+                  element.append(image);
+                }
+              }
+            }
+            const style = document.createElement("style");
+            style.textContent = resolveCSS(css);
+            document.head.append(style);
+            document.body.replaceChildren(template.content);
+            const { body, documentElement: root } = document;
+            const nativeControls = body.querySelector("a[href], area[href], audio[controls], video[controls], [data-media-gallery]");
+            const hasMedia = body.querySelector("img, audio, video");
+            if (allowControls || !previewOnly) {
+              root.style.overflowY = "auto";
+              if (hasMedia) installPlayers(container, labels, action, port,
+                fields => send({ ...fields, type: "volume", token }));
+            }
+            const hasVideoPlayer = Boolean(body.querySelector(".df-player > video"));
+            function contentHeight() {
+              // The root box includes body margins and can shrink below the current iframe height.
+              let height = root.getBoundingClientRect().height;
+              if (getComputedStyle(body).overflowY === "hidden") {
+                height += Math.max(0, body.scrollHeight - body.clientHeight);
+                // Absolutely positioned content can overflow the viewport without resizing body.
+                if (root.scrollHeight > root.clientHeight) height = Math.max(height, root.scrollHeight);
+              }
+              return Math.ceil(height);
+            }
+            function inlineHeight() {
+              // A classic scrollbar narrows the video and reduces its intrinsic height.
+              // Measure at full width so the host can grow past that feedback loop.
+              if (!hasVideoPlayer || root.clientWidth >= innerWidth || root.style.overflowY !== "auto") {
+                return contentHeight();
+              }
+              root.style.overflowY = "hidden";
+              try {
+                return contentHeight();
+              } finally {
+                root.style.overflowY = "auto";
+              }
+            }
+            let previousHeight, previousDensity;
+            const reportSize = () => {
+              if (container.getMode() !== "inline") return;
+              const height = inlineHeight();
+              if (height === previousHeight && devicePixelRatio === previousDensity) return;
+              if (allowControls && body.inert && (nativeControls || body.querySelector("img.df-photo") || height > 380)) {
+                body.inert = false;
+                send({ type: "controls" });
+              }
+              port.postMessage({ height, empty: previewOnly && !hasMedia && height <= 12 });
+              previousHeight = height;
+              previousDensity = devicePixelRatio;
+            };
+            container.onModeChange(mode => {
+              if (mode === "inline") {
+                previousHeight = undefined;
+                requestAnimationFrame(reportSize);
+              }
+            });
+            // Changing the emulated density can resize just the sandbox viewport.
+            window.addEventListener("resize", reportSize);
+            const observer = new ResizeObserver(reportSize);
+            observer.observe(root);
+            observer.observe(body);
+            if (!previewOnly) {
+              const script = document.createElement("script");
+              script.textContent = js;
+              document.body.append(script);
+            }
+            // Hidden previews can miss animation frames. Signal readiness after the script's first task.
+            setTimeout(reportSize, 0);
+          } catch (error) {
+            fail(error.message);
+          }
+        }
+      });
+    </script>
+  </body>
+</html>

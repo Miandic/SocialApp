@@ -1,9 +1,9 @@
-import { emojiUrl, shortcodes, splitEmoji } from "../../shared/emoji.js";
-import { loadGoogleFont, sizes } from "../content/styles.js";
+import { emojiUrl, shortcodes, splitEmoji } from "../shared/emoji.js";
+import { GOOGLE_FONTS, loadGoogleFont, sizes } from "../chat/content/styles.js";
 
 // The browser owns only the children of the contenteditable field. Never copy
 // arbitrary HTML from the clipboard or editor into the serialized message.
-export function serializeDraft(root) {
+function draftSpans(root) {
   const spans = [];
   function visit(node, inherited) {
     if (node.nodeType === Node.TEXT_NODE || node.nodeName === "IMG" || node.nodeName === "BR") {
@@ -17,9 +17,27 @@ export function serializeDraft(root) {
     }
     const style = node.dataset?.style;
     const styles = style ? [...inherited, style] : inherited;
-    node.childNodes.forEach((child) => visit(child, styles));
+    // Chromium inserts block siblings when pasting plain text with line breaks.
+    node.childNodes.forEach((child) => {
+      if (child.previousSibling && (child.nodeName === "DIV" || child.nodeName === "P")) {
+        spans.push({ t: "\n", s: null });
+      }
+      if (child.nodeName === "DIV" && child.childNodes.length === 1 && child.firstChild.nodeName === "BR") return;
+      visit(child, styles);
+    });
   }
   visit(root, []);
+  return spans;
+}
+
+export function plainText(root) {
+  return draftSpans(root)
+    .map((span) => span.t)
+    .join("");
+}
+
+export function serializeDraft(root) {
+  const spans = draftSpans(root);
   return spans.some((span) => span.t.trim()) ? JSON.stringify(spans) : null;
 }
 
@@ -49,7 +67,8 @@ function image(symbol) {
 }
 
 export function insertEmoji(root, symbol, saved) {
-  const range = saved ?? selectionIn(root);
+  // The range saved on blur is only a fallback when focus moves to emoji search.
+  const range = selectionIn(root) ?? saved;
   root.focus();
   const img = image(symbol);
   if (range && root.contains(range.commonAncestorContainer)) {

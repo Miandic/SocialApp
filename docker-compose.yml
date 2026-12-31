@@ -1,6 +1,61 @@
-version: "3.9"
-
 services:
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    init: true
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      DIFFRACT_API_ORIGIN: http://backend:3000
+      # Docker Desktop may not forward file events from the Windows host.
+      CHOKIDAR_USEPOLLING: "true"
+      CHOKIDAR_INTERVAL: "250"
+    ports:
+      - "127.0.0.1:5173:5173"
+    volumes:
+      - ./frontend/src:/home/node/app/src:ro
+      - ./frontend/index.html:/home/node/app/index.html:ro
+      - ./frontend/vite.config.js:/home/node/app/vite.config.js:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:5173/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    env_file: ./backend/.env
+    environment:
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: "3000"
+      DATABASE_URL: postgres://${POSTGRES_USER:-diffract}:${POSTGRES_PASSWORD:-diffract_secret}@postgres:5432/${POSTGRES_DB:-diffract}
+      REDIS_URL: redis://:${REDIS_PASSWORD:-diffract_secret}@redis:6379/
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER:-diffract_admin}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-diffract_secret}
+      MEDIA_PUBLIC_BASE_URL: http://127.0.0.1:9000
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+    ports:
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
   postgres:
     image: postgres:16-alpine
     container_name: diffract-postgres
@@ -10,11 +65,11 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-diffract}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-diffract_secret}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-diffract}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -25,7 +80,7 @@ services:
     restart: unless-stopped
     command: redis-server --requirepass ${REDIS_PASSWORD:-diffract_secret}
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -35,25 +90,25 @@ services:
       retries: 5
 
   minio:
-    image: minio/minio:latest
+    image: pgsty/silo@sha256:03a0c8c46c8d171499b7a7765aaea4e868b1efa6c2706b792f863ceffcf3a293
     container_name: diffract-minio
     restart: unless-stopped
-    command: server /data --console-address ":9001"
+    command: server /data
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-diffract_admin}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-diffract_secret}
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
     volumes:
       - minio_data:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/ready"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
 
   elasticsearch:
+    profiles: [search]
     image: elasticsearch:8.13.0
     container_name: diffract-elasticsearch
     restart: unless-stopped
@@ -62,7 +117,7 @@ services:
       - xpack.security.enabled=false
       - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
     ports:
-      - "9200:9200"
+      - "127.0.0.1:9200:9200"
     volumes:
       - elastic_data:/usr/share/elasticsearch/data
     healthcheck:

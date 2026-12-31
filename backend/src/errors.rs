@@ -22,6 +22,12 @@ pub enum AppError {
     #[error("Validation error: {0}")]
     Validation(String),
 
+    #[error("Storage quota exceeded")]
+    QuotaExceeded,
+
+    #[error("Rate limit exceeded")]
+    RateLimited,
+
     #[error("Internal error")]
     Internal(#[from] anyhow::Error),
 
@@ -44,6 +50,8 @@ impl IntoResponse for AppError {
             AppError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
             AppError::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
             AppError::Validation(_) => (StatusCode::UNPROCESSABLE_ENTITY, "validation_error"),
+            AppError::QuotaExceeded => (StatusCode::UNPROCESSABLE_ENTITY, "quota_exceeded"),
+            AppError::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
             AppError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
             AppError::Database(_) => (StatusCode::INTERNAL_SERVER_ERROR, "database_error"),
         };

@@ -33,7 +33,7 @@
 | Фронтенд | React 19, JavaScript (JSX), Vite |
 | БД | PostgreSQL 16 |
 | Кеш / PubSub | Redis 7, подключение при старте. Модули пока не используют Redis |
-| Хранилище медиа | Локально MinIO, на стенде S3-совместимый сервис `object-store` |
+| Хранилище медиа | Локально Silo, на стенде S3-совместимый сервис `object-store` |
 | Поиск | Elasticsearch 8 в локальном Compose, индексация пока не реализована |
 | Веб-чат | WebSocket, по умолчанию шифрование для зарегистрированных устройств |
 | Нативный чат | Rust, egui, OpenMLS. Отдельный журнал событий и зашифрованные вложения |
@@ -42,7 +42,7 @@
 
 Для первого запуска перейдите к [разделу 13](#13-быстрый-старт). Связи компонентов и потоки данных показаны в [UML-диаграммах](ARCHITECTURE_UML.md).
 
-В [PLUGINS.md](PLUGINS.md) описана планируемая поддержка интерактивных сообщений и постов в веб-приложении.
+В [PLUGINS.md](PLUGINS.md) описаны общий редактор «Избранного» и постов, API плагинов и ограничения запуска чужого кода.
 
 ---
 
@@ -51,7 +51,7 @@
 ### Бэкенд
 - ✅ **Auth** — регистрация, логин, JWT access + refresh токены с ротацией, logout, `/me`
 - ✅ **Users** — профили, follow/unfollow, списки подписчиков/подписок, счётчики
-- ✅ **Posts** — публикации с вложениями, удаление своих постов, лайки, хронологическая лента своих постов и подписок
+- ✅ **Posts** — текстовые и интерактивные публикации, чтение старых постов с медиа, удаление своих постов, лайки, хронологическая лента своих постов и подписок
 - ✅ **Messenger** — WebSocket real-time чат, DM и групповые чаты, история сообщений, typing indicators, read receipts
 - ✅ **Ключи устройств** — регистрация устройств и восстановление истории зашифрованного веб-чата.
 - ✅ **Notifications** — хранение, чтение, mark read, unread count
@@ -61,7 +61,7 @@
 
 ### Фронтенд (тестовый)
 - ✅ Регистрация и логин
-- ✅ Лента, просмотр отдельного поста, лайки и повтор публикации без повторной загрузки вложений
+- ✅ Лента, просмотр отдельного поста, лайки и повтор публикации с сохранением черновика
 - ✅ Редактирование профиля и аватара, подписки и списки пользователей
 - ✅ Личные и групповые чаты, история, индикаторы набора и прочтения, удаление своих сообщений
 - ✅ Эмодзи, форматирование, галереи, видео и скачивание файлов
@@ -155,36 +155,38 @@ CorsLayer::new().allow_origin(Any)  // разрешено всем
 
 | Файл | Назначение |
 |---|---|
-| [docker-compose.yml](../docker-compose.yml) | Локальные PostgreSQL, Redis, MinIO и Elasticsearch. Бэкенд и Vite запускаются отдельно |
+| [docker-compose.yml](../docker-compose.yml) | Локальные Vite, бэкенд, PostgreSQL, Redis и Silo. Elasticsearch доступен в профиле `search` |
 | `.env` в корне | Необязательные переопределения значений Compose. Для запуска с настройками по умолчанию не нужен |
-| [backend/.env.example](../backend/.env.example) | Шаблон для запуска бэкенда с хоста |
-| `backend/.env` | Локальные значения для `dotenvy`. Запускайте бэкенд из каталога `backend` |
+| [backend/.env.example](../backend/.env.example) | Шаблон настроек локального бэкенда |
+| `backend/.env` | Compose передаёт переменные контейнеру при запуске. При запуске из каталога `backend` их читает `dotenvy` |
 | [.gitignore](../.gitignore) | Исключает `target/`, `node_modules/` и локальные `.env` |
 | [deploy/staging/compose.yml](../deploy/staging/compose.yml) | Стек CI и стенда с готовыми образами бэкенда и Caddy |
 | [deploy/staging/Caddyfile](../deploy/staging/Caddyfile) | Раздача фронтенда, проксирование `/api/*` с WebSocket и чтение публичных медиа |
 
 ### Docker-сервисы
 
-| Контейнер | Образ | Порты | Данные |
+| Сервис | Образ | Порты | Данные |
 |---|---|---|---|
-| `diffract-postgres` | postgres:16-alpine | 5432 | volume `postgres_data` |
-| `diffract-redis` | redis:7-alpine | 6379 | volume `redis_data` |
-| `diffract-minio` | minio/minio:latest | 9000 (API), 9001 (UI) | volume `minio_data` |
-| `diffract-elasticsearch` | elasticsearch:8.13.0 | 9200 | volume `elastic_data` |
+| `frontend` | [Vite на Node.js 24](../frontend/Dockerfile) | 5173 | Исходники с хоста, зависимости в образе |
+| `backend` | [Rust и Debian](../backend/Dockerfile) | 3000 | Миграции встроены в бинарный файл |
+| `postgres` | postgres:16-alpine | 5432 | volume `postgres_data` |
+| `redis` | redis:7-alpine | 6379 | volume `redis_data` |
+| `minio` | pgsty/silo | 9000 (S3 API) | volume `minio_data` |
+| `elasticsearch` | elasticsearch:8.13.0 | 9200 | volume `elastic_data` |
 
-PostgreSQL и Redis должны принимать подключения до запуска бэкенда. При старте бэкенд применяет миграции и пытается подготовить бакет для медиа. Для работы с файлами нужен MinIO. Elasticsearch можно оставить выключенным.
+При `docker compose up` бэкенд ждёт готовности PostgreSQL, Redis и Silo, применяет миграции и подготавливает бакет. Vite стартует после успешной проверки API. Для запуска с Elasticsearch используйте `docker compose --profile search up -d --build --wait`.
 
-Локальный Compose публикует порты контейнеров на всех интерфейсах. Используйте стандартные пароли только в изолированном окружении разработки. Порядок остановки и удаления данных приведён в [разделе 13](#сброс-базы-данных).
+Локальный Compose публикует порты только на `127.0.0.1`. Используйте стандартные пароли только в изолированном окружении разработки. Порядок остановки и удаления данных приведён в [разделе 13](#сброс-базы-данных).
 
 ### Переменные окружения (backend/.env)
 
-[Config::from_env()](../backend/src/config.rs) требует 10 переменных. Если вы меняете настройки Compose, синхронизируйте с ними параметры бэкенда.
+[Config::from_env()](../backend/src/config.rs) требует 10 переменных. В контейнере Compose переопределяет адреса сервисов, учётные данные PostgreSQL, Redis и S3, адрес прослушивания API и публичный адрес медиа. Остальные настройки, включая `JWT_SECRET`, берутся из `backend/.env`.
 
 | Обязательные переменные | Назначение |
 |---|---|
 | `DATABASE_URL` | Строка PostgreSQL с `POSTGRES_USER`, `POSTGRES_PASSWORD`, портом 5432 и `POSTGRES_DB` |
 | `REDIS_URL` | Строка Redis с `REDIS_PASSWORD` и портом 6379 |
-| `S3_ENDPOINT`, `S3_BUCKET` | Адрес S3 API MinIO и имя публичного бакета. Для MLS сервер вычисляет имя отдельного бакета |
+| `S3_ENDPOINT`, `S3_BUCKET` | Адрес S3 API и имя публичного бакета. Для MLS сервер вычисляет имя отдельного бакета |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | В локальном Compose соответствуют `MINIO_ROOT_USER` и `MINIO_ROOT_PASSWORD` |
 | `ELASTICSEARCH_URL` | Адрес для конфигурации. Подключение к поиску при старте не выполняется |
 | `JWT_SECRET` | Локальный ключ подписи токенов. Замените значение из шаблона |
@@ -520,6 +522,7 @@ main.rs
       ├── /api/devices       → modules::devices::router()
       ├── /api/users         → modules::users::router()
       ├── /api/posts         → modules::posts::router()
+      ├── /api/plugins       → modules::plugins::router()
       ├── /api/messenger     → modules::messenger::router()
       │     ├── REST: handlers.rs
       │     └── WS:   ws.rs → hub.rs → WsServerMessage
@@ -580,8 +583,10 @@ frontend/
     ├── auth/                 # вход и регистрация
     ├── social/               # лента, посты, профили, подписки и уведомления
     ├── devices/              # регистрация, подтверждение и восстановление ключей
+    ├── plugins/              # библиотека, страницы плагинов, CodeMirror и песочница
+    ├── composer/             # общий ввод текста, выделение, форматирование и эмодзи
     ├── chat/                 # диалоги, история, обмен сообщениями и WebSocket
-    │   ├── composer/         # поле ввода, выделение, форматирование и эмодзи
+    │   ├── composer/         # адаптер чата, индикатор набора и отправка
     │   └── content/          # разбор сообщений, текстовые эффекты и вложения
     ├── shared/               # общие компоненты и хуки
     ├── api.js                # HTTP-клиент, JWT и подключение к WebSocket
@@ -590,7 +595,7 @@ frontend/
 ```
 
 ### `vite.config.js`
-Vite слушает порт `5173` и пересылает `/api/*`, включая WebSocket, на `http://127.0.0.1:3000`. Для другого адреса задайте `DIFFRACT_API_ORIGIN` в окружении процесса Vite.
+Vite слушает порт `5173` и пересылает `/api/*`, включая WebSocket, на `DIFFRACT_API_ORIGIN`. В Compose это `http://backend:3000`, при запуске с хоста по умолчанию используется `http://127.0.0.1:3000`.
 
 ### `api.js`
 Центральный модуль для всех HTTP-запросов. Экспортирует именованные объекты по доменам:
@@ -611,7 +616,7 @@ notifications — list, markRead, markAllRead, unreadCount
 
 ### `crypto.js`
 
-Хранит ключи и данные веб-устройства в IndexedDB (`diffract-crypto`). Для шифрования сообщений использует X25519, HKDF и AES-GCM. Нативный клиент хранит ключи и историю отдельно.
+Для каждого аккаунта в профиле браузера создаётся отдельная база IndexedDB `diffract-crypto:<userId>`. В ней лежат ключи, идентификаторы устройства, сессии и перенесённая история. Кэш в памяти принадлежит текущему аккаунту. Выход сохраняет данные на диске для следующего входа. Приложение не импортирует автоматически старую общую базу `diffract-crypto`. Для шифрования сообщений используются X25519, HKDF и AES-GCM. Нативный клиент хранит ключи и историю отдельно.
 
 ### `main.jsx` и `App.jsx`
 
@@ -620,7 +625,7 @@ notifications — list, markRead, markAllRead, unreadCount
 | Модуль | Ответственность |
 |---|---|
 | [AuthForm](../frontend/src/auth/AuthForm.jsx) | Вход и регистрация |
-| [Posts](../frontend/src/social/Posts.jsx) | Создание поста, повтор отправки без повторной загрузки файлов, просмотр ленты и отдельного поста |
+| [Posts](../frontend/src/social/Posts.jsx) | Публикация через общий редактор, карточка поста для ленты, профиля и отдельной страницы |
 | [Profile](../frontend/src/social/Profile.jsx), [Notifications](../frontend/src/social/Notifications.jsx) | Профиль, аватар, подписки и уведомления |
 | [DeviceBanners](../frontend/src/devices/DeviceBanners.jsx), [Recovery](../frontend/src/devices/Recovery.jsx) | Подтверждение устройств, перенос истории и управление ключами |
 | [Chats](../frontend/src/chat/Chats.jsx), [Conversation](../frontend/src/chat/Conversation.jsx) | Список диалогов, открытая переписка, индикаторы прочтения и набора |
@@ -664,15 +669,22 @@ CSS-переменные в `:root`:
 
 В [shared/hooks.js](../frontend/src/shared/hooks.js) хук `useResource` загружает данные по ключу и игнорирует запоздалый ответ после смены экрана. Передавайте ему стабильную функцию, например `useResource(users.profile, username)`. Для действий по кнопке `useTask` отслеживает занятость и ошибку, блокируя повторный запуск.
 
-### Отправка и отображение сообщений
+### Общий редактор сообщений и постов
 
-1. [Composer](../frontend/src/chat/composer/Composer.jsx) управляет черновиком. [editor.js](../frontend/src/chat/composer/editor.js) работает с выделением внутри `contenteditable` и сериализует текст и стили в массив фрагментов `{ t, s }`.
-2. [sendDraft](../frontend/src/chat/content/attachments.js) загружает вложения и передаёт текст, файл, медиа или галерею в `client.publish`. Режим выбирается при регистрации устройства. При отсутствии ключей в зашифрованном режиме отправка останавливается.
-3. [parseContent](../frontend/src/chat/content/parse.js) разбирает полученные данные. [MessageContent](../frontend/src/chat/content/MessageContent.jsx) отображает их через JSX. Неизвестный формат выводится как обычный текст.
+[useDraft](../frontend/src/composer/useDraft.js) хранит черновики в памяти текущего экземпляра `Workspace`. Лента и каждый чат получают отдельную запись. При смене раздела восстанавливаются поле ввода, выделение, исходники и активная вкладка. Выход из аккаунта или обновление страницы очищает черновики. При отмене очистки кода открытый редактор восстанавливает все три буфера вместе с их историей правок.
+
+[Модуль локализации](../frontend/src/shared/i18n.js) выбирает русский или английский язык по настройкам браузера. Выбор из профиля сохраняется в `localStorage` под ключом `diffract:language`. Функция `t` принимает английскую строку интерфейса и именованные параметры. Переводы сгруппированы в `chat.ru.js`, `editor.ru.js` и `social.ru.js`. Имена и содержимое пользовательских плагинов сохраняются как есть.
+
+1. [Composer](../frontend/src/composer/Composer.jsx) управляет полем ввода. Лента и чат независимо хранят свои черновики и получают от редактора `{ content }` или `{ document }`. [editor.js](../frontend/src/composer/editor.js) работает с выделением и эмодзи в `contenteditable`. При переходе к коду исходное поле остаётся смонтированным, поэтому отмена возвращает пользователя к исходному тексту.
+2. В «Избранном», личных чатах и ленте [DocumentComposer](../frontend/src/plugins/editor/DocumentComposer.jsx) объединяет библиотеку, вкладки CodeMirror, проверку и предпросмотр. [SourceEditor](../frontend/src/plugins/editor/SourceEditor.jsx) хранит отдельные буферы и историю правок. При открытии JS [Web Worker](../frontend/src/plugins/editor/javascript.worker.js) анализирует текущий код через TypeScript Language Service с декларациями DOM и [plugin.d.ts](../frontend/src/plugins/editor/plugin.d.ts). Предупреждения о типах не блокируют отправку.
+3. [Адаптер чата](../frontend/src/chat/composer/Composer.jsx) вызывает `client.publish`. Для интерактивного сообщения сериализованный документ вместе с превью защищён тем же режимом шифрования, что и текст. В личных и групповых чатах сохранился ввод обычных сообщений и чтение старых форматов через [MessageContent](../frontend/src/chat/content/MessageContent.jsx).
+4. [Адаптер постов](../frontend/src/social/Posts.jsx) отправляет текст или объект документа в `POST /api/posts`. После успешной публикации он обновляет ленту. Пост, включая его исходники, доступен читателям через API. Ограничение запуска кода в браузере не скрывает содержимое поста.
+5. [PublishedDocument](../frontend/src/plugins/runtime/PublishedDocument.jsx) использует [правила автозапуска](../frontend/src/shared/useTrust.js) для чужих сообщений и постов. [Статическое превью](../frontend/src/plugins/runtime/DocumentPreview.jsx) показывает разметку без пользовательского JavaScript. Исполняемый фрейм выгружается при выходе из видимой области и по явной команде пользователя. Неизвестные версии отображаются как текст.
+6. [API доверия](../backend/src/modules/trust.rs) возвращает режимы для сообщений и публикаций, а также список доверенных авторов. После изменения сервер рассылает событие trust_changed только устройствам текущего пользователя. [Сетевые разрешения](CONTAINER_SECURITY.md) остаются локальными.
 
 ### Работа с DOM
 
-Обычные сообщения и посты передаются React как текст. Содержимым поля ввода управляет браузер. Не вставляйте полученные строки как HTML. Проект будущей среды исполнения пользовательского кода описан в [PLUGINS.md](PLUGINS.md).
+Обычные сообщения и посты передаются React как текст. Содержимым поля ввода управляет браузер. Не вставляйте полученные строки как HTML в основной документ. Устройство песочницы описано в [PLUGINS.md](PLUGINS.md).
 
 
 ---
@@ -717,22 +729,42 @@ CSS-переменные в `:root`:
 | Метод | Путь | Auth | Тело | Ответ |
 |---|---|---|---|---|
 | GET | `/users/{username}` | optional | — | `ProfileResponse` |
+| GET | `/users/{username}/posts` | ✓ | `?before&limit` | `PostResponse[]` |
+| GET | `/users/{username}/plugins` | ✓ | — | `PluginCard[]` с последней выпущенной версией каждого плагина |
 | PATCH | `/users/profile` | ✓ | `{display_name?, bio?, avatar_url?}` | `ProfileResponse` |
 | POST | `/users/{username}/follow` | ✓ | — | `{message}` |
 | DELETE | `/users/{username}/follow` | ✓ | — | `{message}` |
 | GET | `/users/{username}/followers` | — | `?offset&limit` | `UserListItem[]` |
 | GET | `/users/{username}/following` | — | `?offset&limit` | `UserListItem[]` |
 
+### Плагины в профиле
+
+| Метод | Путь | Auth | Тело | Ответ |
+|---|---|---|---|---|
+| GET | `/plugins/{id}/overview` | ✓ | — | Карточка плагина, история версий и ID закреплённой версии пользователя |
+| GET | `/plugins/{id}/versions/{version_id}` | ✓ | — | Исходники, описание параметров и ресурсы |
+| POST, DELETE | `/plugins/{id}/like` | ✓ | — | `{like_count, is_liked}` для всего плагина |
+
 ### Posts
 
 | Метод | Путь | Auth | Тело | Ответ |
 |---|---|---|---|---|
-| POST | `/posts` | ✓ | `{content, media_urls?}` | `PostResponse` |
+| POST | `/posts` | ✓ | `{content}` или `{document}` | `PostResponse` |
 | GET | `/posts/feed` | ✓ | `?before&limit` | `PostResponse[]` |
 | GET | `/posts/{id}` | optional | — | `PostResponse` с учётом лайка текущего пользователя |
 | DELETE | `/posts/{id}` | ✓ | — | `{message}` |
 | POST | `/posts/{id}/like` | ✓ | — | `{message, like_count}` |
 | DELETE | `/posts/{id}/like` | ✓ | — | `{message, like_count}` |
+
+Обычный пост содержит от 1 до 5000 символов в `content`. В интерактивном посте поле `document` хранит снимок версии 1, например
+
+```json
+{"document":{"version":1,"html":"<b>Привет</b>","css":"","js":"","preview":"Привет"}}
+```
+
+[Сервер](../backend/src/modules/posts/models.rs) проверяет все пять полей, версию и размер компактного JSON документа в UTF-8 (до 65 536 байт). Нужны непустые HTML или JS и текстовое превью до 180 символов. Сервер берёт `content` из `preview`, даже если клиент передал отдельный текст. Неизвестные поля документа, неподдерживаемая версия и превышение лимита возвращают 422. Сервер не исполняет код.
+
+Создание, лента, профиль и просмотр отдельного поста возвращают одинаковый `PostResponse`. У обычных постов поле `document` отсутствует. Старое поле `media_urls` сохранено для совместимости. Общий редактор его не отправляет.
 
 ### Messenger
 
@@ -745,6 +777,8 @@ CSS-переменные в `:root`:
 | GET | `/messenger/chats/{chat_id}/messages` | ✓ | `?device_id&before&limit` | `MessageResponse[]` |
 
 Для зашифрованной истории передавайте `device_id`. Без него сервер возвращает маркер `e2ee` вместо копии сообщения для устройства.
+
+В начале списка чатов сервер возвращает «Избранное» с `is_saved: true`. Чат создаётся при первом запросе списка или открытии диалога с собственным ID. Единственный участник — владелец, счётчик непрочитанных равен нулю. В этом чате веб-клиент поддерживает [интерактивные сообщения](PLUGINS.md#7-первый-прототип).
 
 ### MLS
 
@@ -781,8 +815,19 @@ CSS-переменные в `:root`:
 | Метод | Путь | Auth | Тело | Ответ |
 |---|---|---|---|---|
 | POST | `/media/upload` | ✓ | multipart/form-data, опционально `?download=true` | `UploadResponse[]` |
+| POST | `/media/resources` | ✓ | Бинарное тело. Для зашифрованных файлов добавить `?chat_id=UUID` | `{id}` |
+| POST | `/media/resources/{id}/reuse?chat_id=UUID` | ✓ | Без тела. Проверяет наличие файла и право повторной привязки | `{id}` |
+| GET | `/media/resources/{id}` | ✓ | Для чата указать `?chat_id=UUID`, для собственного черновика — `?preview=true` | Бинарное тело с `Content-Length` и `Cache-Control: private, no-store` |
 
-`UploadResponse` содержит `{url, key}`. Браузер сохраняет ссылки в `media_urls` при создании поста. Параметр `download=true` позволяет передать исходное имя файла при скачивании.
+`UploadResponse` содержит `{url, key}`. Веб-клиент использует этот маршрут для аватаров. Параметр `download=true` позволяет передать исходное имя файла при скачивании.
+
+[Ресурсы плагинов](../backend/src/modules/media/resources.rs) хранятся в отдельном закрытом бакете `${S3_BUCKET}-resources`. Сервису нужны права на создание либо открытие бакета, запись, чтение и удаление объектов. При развёртывании сохраните запрет публичного чтения. Максимум на один файл составляет 200 МиБ плюс тег AES-GCM для чата. Одинаковые байты в одной области хранения получают один идентификатор.
+
+Поле `media` в снимке документа v1 содержит массив записей `{ref,id,name,type,size}`. Для зашифрованных файлов внутри личного сообщения добавляются `key` и `iv`. Идентификатор `ref` локален для документа. В массиве `resources` версии плагина дескриптор публичного файла записывается строкой с префиксом `media:` и JSON. Устаревшие строки ресурсов не предоставляют доступа к хранилищу.
+
+Клиент добавляет к `send_message` уникальные `media_ids` и `request_id`. Сервер связывает их с сообщением в одной транзакции. Только отправившее соединение получает `message_result` с полями `request_id` и `ok`. При ошибке черновик остаётся в редакторе. Если подтверждение потеряно, проверьте чат перед повторной отправкой.
+
+[Миграция 0015](../backend/migrations/0015_media_resources.sql) связывает объект с версиями, черновиками, постами и сообщениями. Каждая связь увеличивает счётчик один раз. Временная загрузка резервирует файл на час до привязки. При удалении последней ссылки без активной резервации запись освобождается, а удаление из S3 попадает в очередь. Фоновая задача проверяет очередь каждые 30 секунд и повторяет неудачные удаления. [Миграция 0016](../backend/migrations/0016_media_plugins.sql) добавляет пять стартовых плагинов существующим и новым пользователям без смены плагина быстрого ввода.
 
 ### Формат ошибок
 
@@ -819,6 +864,13 @@ CSS-переменные в `:root`:
 | `0004_mls_objects.sql` | Метаданные зашифрованных вложений |
 | `0005_mls_device_pairings.sql` | Сеансы привязки устройства |
 | `0006_mls_device_admission.sql` | Дополнительные устройства, их пакеты ключей, эпохи и приглашения |
+| `0007_saved_messages.sql` | Уникальный владелец чата «Избранное» |
+| `0008_plugin_library.sql` | Плагины, версии и личная библиотека |
+| `0009_public_plugin_versions.sql` | Публичные версии плагинов |
+| `0010_quick_input.sql` | Выбор совместимого плагина для быстрого ввода |
+| `0011_starter_plugins.sql` | Стартовый набор от Diffract |
+| `0012_plugin_likes.sql` | Лайки плагинов |
+| [`0013_post_documents.sql`](../backend/migrations/0013_post_documents.sql) | Необязательный снимок документа в `posts.document`. У существующих постов значение `NULL` |
 
 ```
 users
@@ -842,6 +894,7 @@ posts
   id UUID PK
   author_id UUID FK→users
   content TEXT
+  document JSONB NULL          — снимок интерактивного поста, миграция 0013
   media_urls TEXT[]
   like_count INT
   repost_count INT
@@ -857,6 +910,7 @@ chats
   id UUID PK
   name VARCHAR(100)       -- NULL для DM
   is_group BOOLEAN
+  saved_owner_id UUID UNIQUE FK→users  -- NULL для обычных чатов
   created_at TIMESTAMPTZ
 
 chat_members
@@ -943,14 +997,15 @@ refresh_tokens
 
 ### Требования
 
-- [Rust](https://rustup.rs/) stable и Cargo. Для [нативного клиента](../secure-client/Cargo.toml) указан минимум Rust 1.92. На Windows используйте MSVC с инструментами сборки C++ и Windows SDK.
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) с Linux-контейнерами или Docker Engine с Compose.
-- [Node.js](https://nodejs.org/) и npm. В CI используется Node.js 24, для Playwright требуется версия 20 или новее.
+Для веб-приложения нужен [Docker Desktop](https://www.docker.com/products/docker-desktop/) с Linux-контейнерами или Docker Engine с Compose. Rust, Node.js и зависимости для веб-приложения устанавливаются в образах.
+
+- Для запуска бэкенда с хоста или сборки [нативного клиента](../secure-client/Cargo.toml) нужны [Rust](https://rustup.rs/) stable и Cargo. Для нативного клиента указан минимум Rust 1.92. На Windows используйте MSVC с инструментами сборки C++ и Windows SDK.
+- Для локального запуска Vite или Playwright нужны [Node.js](https://nodejs.org/) и npm. В CI используется Node.js 24.
 - [sqlx-cli](https://github.com/launchbadge/sqlx/tree/main/sqlx-cli) нужен только для ручных операций с миграциями.
 
 ### Первый запуск
 
-Команды рассчитаны на локальную разработку. Откройте корень клонированного репозитория в двух терминалах. В корне нет общего `Cargo.toml`. Проекты `backend` и `secure-client` собираются отдельно, оба подключают `mls-wire` по относительному пути.
+Выполняйте команды из корня проекта.
 
 **1. Подготовьте конфигурацию.** Если `backend/.env` уже есть, сравните его с [шаблоном](../backend/.env.example) и сохраните свои значения. Для новой копии выберите команду под свою оболочку и выполните её из корня проекта.
 
@@ -969,54 +1024,42 @@ if (-not (Test-Path backend/.env)) { Copy-Item backend/.env.example backend/.env
 Создайте случайный ключ и вставьте результат в `JWT_SECRET` в `backend/.env`. Храните его только в локальном файле.
 
 ```bash
-node -p "require('node:crypto').randomBytes(32).toString('hex')"
+docker run --rm node:24-alpine node -p "require('node:crypto').randomBytes(32).toString('hex')"
 ```
 
-**2. Запустите инфраструктуру** из корня в первом терминале.
+**2. Соберите и запустите приложение.** Compose дождётся готовности всех пяти сервисов.
 
 ```bash
-docker compose up -d postgres redis minio
+docker compose up -d --build --wait
 docker compose ps
 ```
 
-Дождитесь готовности сервисов. Elasticsearch не нужен для текущих сценариев, но оставьте `ELASTICSEARCH_URL` в файле. Если меняли пароли или имена в Compose, проверьте [соответствие настроек](#5-инфраструктура).
+Откройте [Diffract](http://127.0.0.1:5173/). После закрытия терминала контейнеры продолжат работу. При следующем запуске Docker они поднимутся автоматически, если вы не остановили их вручную (`restart: unless-stopped`).
 
-**3. Запустите бэкенд** в том же терминале. Рабочий каталог `backend` нужен, чтобы `dotenvy` нашёл `backend/.env`. При старте SQLx применит миграции.
-
-```bash
-cd backend
-cargo run --locked
-```
-
-**4. Проверьте API** во втором терминале. Первый запрос должен вернуть `204 No Content`, второй — `false` при настройках из шаблона. В Windows PowerShell используйте `curl.exe`.
+**3. Проверьте API.** Первый запрос должен вернуть `204 No Content`, второй — `false` при настройках из шаблона. В Windows PowerShell используйте `curl.exe`.
 
 ```bash
 curl -i http://127.0.0.1:3000/api/health
-curl http://127.0.0.1:3000/api/messenger/mode
+curl http://127.0.0.1:5173/api/messenger/mode
 ```
 
-**5. Запустите фронтенд** из корня во втором терминале.
+### Разработка
 
-```bash
-cd frontend
-npm ci
-npm run copy-emoji
-npm run dev
-```
-
-Откройте [веб-приложение](http://localhost:5173) по адресу, который вывел Vite. Для повторного запуска с установленными зависимостями и подготовленными эмодзи достаточно `npm run dev`. [Консоль MinIO](http://127.0.0.1:9001) использует локальные значения `S3_ACCESS_KEY` и `S3_SECRET_KEY` из шаблона.
+- Сохраняйте изменения в `frontend/src` на хосте. Vite обновляет React и CSS в открытом браузере. В контейнер также подключены `frontend/index.html` и `frontend/vite.config.js`.
+- После изменения зависимостей фронтенда выполните `docker compose up -d --build --wait frontend`.
+- После правок Rust, `mls-wire` или миграций выполните `docker compose up -d --build --wait backend`. Изменения `backend/.env` применяются через `docker compose up -d --wait backend`.
 
 Для [нативного MLS-клиента](#нативный-mls-клиент) нужен работающий бэкенд и зарегистрированный аккаунт. Vite для работы нативного клиента не требуется.
 
 ### Сброс базы данных
 
-Для обычной остановки завершите Vite и бэкенд через `Ctrl+C`, затем выполните `docker compose down` из корня. Именованные тома сохранятся.
+Для обычной остановки выполните `docker compose stop`. Для повторного запуска используйте `docker compose up -d --wait`. Команда `docker compose down` удаляет контейнеры и сеть, сохраняя именованные тома.
 
-> **Внимание.** Команда `docker compose down -v` удаляет тома этого проекта, включая данные PostgreSQL, Redis, MinIO и Elasticsearch. Используйте её только для полного сброса локального окружения. После сброса повторите запуск с шага 2.
+> **Внимание.** Команда `docker compose down -v` удаляет тома этого проекта, включая данные PostgreSQL, Redis, Silo и Elasticsearch. Используйте её только для полного сброса локального окружения. После сброса повторите запуск с шага 2.
 
 ### Тестирование чата с двумя аккаунтами
 
-1. Откройте [веб-приложение](http://localhost:5173) в обычном окне браузера и зарегистрируйте `user1`.
+1. Откройте [веб-приложение](http://127.0.0.1:5173) в обычном окне браузера и зарегистрируйте `user1`.
 2. Откройте тот же адрес в режиме инкогнито и зарегистрируйте `user2`.
 3. В первом окне выберите **Chats → + New → Direct**, введите `user2` и нажмите **Start**.
 4. Отправьте сообщение. Во втором окне откройте чат, ответьте и проверьте историю после обновления страницы.
@@ -1045,7 +1088,8 @@ Playwright сам запускает Vite на `127.0.0.1:4175` и копиру�
 | Аккаунт и устройства | Регистрация, вход, выход, продление сессии, смена аккаунта, доставка в независимые браузерные профили и синхронизация после повторного входа. |
 | Отображение и управление | Форматирование, волна, радуга, печатная машинка и эмодзи. Превью и удаление до отправки, одиночное фото, галерея, видео со звуком и без звука, управление просмотрщиком и скачивание исходных байтов. |
 | Гонки интерфейса и узкий экран | История при задержке ответа, новые события во время загрузки, переключение чатов и доступность элементов управления в узком окне. |
-| Социальные функции | Редактирование профиля, подписка, лента, открытие, лайк и удаление поста. |
+| Социальные функции | Редактирование профиля, подписка, лента, открытие, лайк и удаление поста. [Проверки API постов](../frontend/tests/e2e/posts-api.spec.js) охватывают валидацию и совместимость. |
+| Общий редактор | [Посты от лица автора и читателя](../frontend/tests/e2e/interactive-posts.spec.js), [мобильная компоновка](../frontend/tests/e2e/mobile-composer.spec.js), [подсказки JavaScript](../frontend/tests/e2e/intellisense.spec.js). |
 
 Проверки используют реальный API и WebSocket. Тестовые WebM содержат короткие синтетические ролики VP8, один из них с тестовым тоном Opus. Трассы и снимки экрана падающих тестов пишутся в `frontend/test-results`. Для запуска сценария можно передать фильтр `npm run test:e2e -- -g "group"`.
 
@@ -1056,7 +1100,7 @@ Playwright сам запускает Vite на `127.0.0.1:4175` и копиру�
 ```bash
 cargo check --locked --manifest-path backend/Cargo.toml
 cargo check --locked --manifest-path secure-client/Cargo.toml
-docker compose logs -f postgres redis minio
+docker compose logs -f frontend backend postgres redis minio
 docker compose exec postgres psql -U diffract -d diffract
 ```
 
@@ -1274,7 +1318,7 @@ CREATE TABLE comments (
 CREATE INDEX idx_comments_post ON comments (post_id, created_at ASC);
 ```
 
-Миграция применится автоматически при следующем `cargo run`.
+Миграция применится при следующем запуске пересобранного бэкенда (`docker compose up -d --build --wait backend`).
 
 ---
 

@@ -29,8 +29,15 @@ pub async fn create_chat(
 
     let is_group = req.is_group.unwrap_or(req.member_ids.len() > 1);
 
-    if !is_group && req.member_ids.len() == 1 {
+    if !is_group {
+        if req.member_ids.len() != 1 {
+            return Err(AppError::BadRequest("Expected one recipient".into()));
+        }
         let other_id = req.member_ids[0];
+        if other_id == user.user_id {
+            let saved = MessengerRepo::saved_chat(&state.db, user.user_id).await?;
+            return Ok(Json(build_chat_response(&state, &saved, user.user_id, None).await?));
+        }
         if let Some(existing) =
             MessengerRepo::find_dm_chat(&state.db, user.user_id, other_id).await?
         {
@@ -71,7 +78,10 @@ pub async fn list_chats(
     user: AuthUser,
     Query(query): Query<ListChatsQuery>,
 ) -> AppResult<Json<Vec<ChatResponse>>> {
-    let chats = MessengerRepo::get_user_chats(&state.db, user.user_id).await?;
+    let mut chats = MessengerRepo::get_user_chats(&state.db, user.user_id).await?;
+    if !chats.iter().any(|chat| chat.saved_owner_id == Some(user.user_id)) {
+        chats.insert(0, MessengerRepo::saved_chat(&state.db, user.user_id).await?);
+    }
 
     let mut responses = Vec::with_capacity(chats.len());
     for chat in &chats {
@@ -176,12 +186,18 @@ async fn build_chat_response(
         None => None,
     };
 
-    let unread_count = MessengerRepo::get_unread_count(&state.db, chat.id, user_id).await?;
+    let is_saved = chat.saved_owner_id == Some(user_id);
+    let unread_count = if is_saved {
+        0
+    } else {
+        MessengerRepo::get_unread_count(&state.db, chat.id, user_id).await?
+    };
 
     Ok(ChatResponse {
         id: chat.id,
         name: chat.name.clone(),
         is_group: chat.is_group,
+        is_saved,
         members,
         last_message,
         created_at: chat.created_at,

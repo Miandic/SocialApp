@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { initializeDevice } from "../devices/device.js";
+import { createAccountCrypto } from "../crypto.js";
 import { connect } from "./connection.js";
+import { auth } from "../api.js";
 
 export function useConnection(userId, toast) {
+  const keys = useMemo(() => createAccountCrypto(userId), [userId]);
   const [client, setClient] = useState(null);
   const [device, setDevice] = useState(null);
   const [banner, setBanner] = useState(null);
@@ -13,16 +16,16 @@ export function useConnection(userId, toast) {
 
   useEffect(() => {
     const controller = new AbortController();
-    const { signal } = controller;
+    const signal = AbortSignal.any([controller.signal, auth.sessionSignal()]);
     setError(null);
     setClient(null);
     setBanner(null);
 
-    initializeDevice(signal)
+    initializeDevice(userId, keys, signal)
       .then((current) => {
         if (signal.aborted) return;
         setDevice(current);
-        const connection = connect(current, signal, (event) => {
+        const connection = connect(current, keys, signal, (event) => {
           switch (event.type) {
             case "error":
               toast(event.message || "Server error");
@@ -51,10 +54,11 @@ export function useConnection(userId, toast) {
       });
 
     return () => controller.abort();
-  }, [userId, revision, toast]);
+  }, [userId, keys, revision, toast]);
 
   return {
     client,
+    keys,
     device,
     banner,
     error,

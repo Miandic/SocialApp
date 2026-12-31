@@ -1,127 +1,93 @@
-import { useRef, useState } from "react";
-import { media, posts } from "../api.js";
+import { t, locale } from "../shared/i18n.js";
+import { useDraft } from "../composer/useDraft.js";
+import { useMemo, useRef, useState } from "react";
+import { decodeHTML } from "entities";
+import { posts } from "../api.js";
+import Composer from "../composer/Composer.jsx";
+import { publishDocument, readDocument } from "../plugins/document.js";
+import PublishedDocument from "../plugins/runtime/PublishedDocument.jsx";
+import DocumentMenu from "../plugins/DocumentMenu.jsx";
 import Avatar from "../shared/Avatar.jsx";
 import { Text } from "../shared/Emoji.jsx";
+import { readLink, splitAppLinks } from "../shared/links.js";
 import { useResource, useSession, useTask } from "../shared/hooks.js";
 
-function PostComposer({ onPublish }) {
-  const { busy, error, run, setError } = useTask();
-  const [files, setFiles] = useState([]);
-  const [content, setContent] = useState("");
-  const input = useRef(null);
-  const attachments = useRef(null);
-  const uploaded = useRef(null);
-  const [invalid, setInvalid] = useState(false);
-
-  function publish(event) {
-    event.preventDefault();
-    if (!content.trim()) {
-      setInvalid(true);
-      setError(files.length ? "Add a caption to post." : "Write something before posting.");
-      input.current.focus();
-      return;
-    }
-    run(async () => {
-      // Keep successful uploads if publishing the post fails.
-      if (files.length && !uploaded.current) {
-        uploaded.current = (await media.upload(files)).map((item) => item.url);
-      }
-      if (!input.current) return;
-      await posts.create({ content, media_urls: uploaded.current ?? [] });
-      if (!input.current) return;
-      attachments.current.value = "";
-      uploaded.current = null;
-      setFiles([]);
-      setContent("");
-      onPublish();
-    }, "Couldn’t publish the post. Try again.");
+function usePostDraft() {
+  const composer = useDraft();
+  const { navigate } = useSession();
+  function edit(source) {
+    if (!composer.editCopy(source)) return;
+    if (composer.slot.field) window.scrollTo(0, 0);
+    else navigate("feed");
   }
-
-  return (
-    <form id="post-form" className="post-composer" onSubmit={publish}>
-      <label className="visually-hidden" htmlFor="post-content">
-        Write a post
-      </label>
-      <textarea
-        id="post-content"
-        name="content"
-        rows={3}
-        ref={input}
-        value={content}
-        placeholder="What's on your mind?"
-        aria-invalid={invalid}
-        readOnly={busy}
-        onChange={(event) => {
-          setContent(event.target.value);
-          setError("");
-          setInvalid(false);
-        }}
-      />
-      <div className="composer-actions">
-        <button
-          id="post-attach"
-          className="btn btn-outline btn-sm"
-          type="button"
-          disabled={busy}
-          aria-describedby="post-files-info"
-          onClick={() => attachments.current.click()}
-        >
-          Attach
-        </button>
-        <input
-          type="file"
-          name="files"
-          multiple
-          accept="image/*,video/*"
-          hidden
-          id="post-files"
-          ref={attachments}
-          onChange={(event) => {
-            uploaded.current = null;
-            setFiles(Array.from(event.target.files));
-            setError("");
-          }}
-        />
-        <button className="btn btn-sm" type="submit" aria-disabled={busy}>
-          Post
-        </button>
-      </div>
-      <p className="post-feedback" id="post-files-info" role="status">
-        {files.length > 0 &&
-          `${files.length} file${files.length > 1 ? "s" : ""} selected.${content.trim() ? "" : " Add a caption to post."}`}
-      </p>
-      <p id="post-feedback" role="status" className={"post-feedback" + (error ? " error-msg" : "")}>
-        {error ||
-          (busy && (files.length && !uploaded.current ? "Uploading attachments…" : "Publishing post…"))}
-      </p>
-    </form>
-  );
+  return { composer, edit };
 }
 
-function PostCard({ post, detail, onDelete }) {
-  const { user, navigate } = useSession();
+function PostComposer({ onPublish, composer }) {
+  async function publish(body) {
+    await posts.create(body.document ? { document: await publishDocument(body.document) } : body);
+    onPublish();
+  }
+
+  return <Composer post {...composer} send={publish} />;
+}
+
+function postBody(post) {
+  const source = readDocument(post.document);
+  if (!source) return { parts: splitAppLinks(post.content) };
+
+  // A text-only plugin can contain app links that need the host's router.
+  // Never interpret plugin markup in the host or substitute the truncated preview.
+  if (!source.css && !source.js) {
+    const text = source.html.replace(/<br(?: data-df="[\w-]+")?>/g, "\n");
+    if (!text.includes("<")) {
+      const parts = splitAppLinks(decodeHTML(text));
+      if (parts.length > 1) return { parts };
+    }
+  }
+  return { source };
+}
+
+function PostText({ parts }) {
+  return parts.map((part, i) => {
+    if (i % 2 === 0) return <Text key={i} text={part} />;
+    const link = readLink(new URL(part).hash);
+    return (
+      <a key={i} href={part} className="plugin-link" onClick={(event) => event.stopPropagation()}>
+        {link.page === "profile" ? "@" + link.params.username : t("Open plugin ↗")}
+      </a>
+    );
+  });
+}
+
+function PostCard({ post, detail, onDelete, onEdit, username }) {
+  const { user, navigate, trust } = useSession();
+  const actions = useRef(null);
+  const [menu, setMenu] = useState(null);
   const { author, id } = post;
+  const mine = author.id === user.id;
+  const { source, parts } = useMemo(() => postBody(post), [post]);
   const authorName = author.display_name || author.username;
   const { busy, run, error } = useTask();
   // A refresh started before this mutation may arrive after it completes.
   const [like, setLike] = useState(null);
   const { is_liked, like_count } = like ?? post;
-  const open = () => navigate("post", { id });
+  const open = () => navigate("post", { id, username });
 
   function toggleLike() {
     run(async () => {
       const result = await (is_liked ? posts.unlike(id) : posts.like(id));
       setLike({ is_liked: !is_liked, like_count: result.like_count });
-    }, "Couldn’t update your like. Try again.");
+    }, t("Couldn’t update your like. Try again."));
   }
 
   function remove(event) {
-    if (!confirm("Delete this post?")) return;
+    if (!confirm(t("Delete this post?"))) return;
     const button = event.currentTarget;
     run(async () => {
       await posts.delete(id);
       if (button.isConnected) onDelete(id);
-    }, "Delete failed");
+    }, t("Delete failed"));
   }
 
   return (
@@ -140,16 +106,30 @@ function PostCard({ post, detail, onDelete }) {
           </strong>
           <span>@{author.username}</span>
           <time dateTime={post.created_at}>
-            {new Date(post.created_at).toLocaleString(undefined, {
+            {new Date(post.created_at).toLocaleString(locale, {
               dateStyle: "medium",
               timeStyle: "short",
             })}
           </time>
         </div>
       </div>
-      <div className="post-content post-body" data-id={id} onClick={detail ? undefined : open}>
-        <Text text={post.content} />
+      <div className="post-content" data-id={id}>
+        {source ? (
+          <PublishedDocument
+            source={source}
+            title={t("Interactive post")}
+            documentKey={`post:${user.id}:${id}`}
+            autoRun={trust.canRun("posts", author.id)}
+            actionsRef={actions}
+            onMenu={(point) => setMenu(point && { ...point, source, actions: actions.current })}
+          />
+        ) : (
+          <div className="post-body" onClick={detail ? undefined : open}>
+            <PostText parts={parts} />
+          </div>
+        )}
       </div>
+      {menu && <DocumentMenu menu={menu} close={() => setMenu(null)} onEdit={onEdit} />}
       {post.media_urls?.length > 0 && (
         <div className="media-grid">
           {post.media_urls.map((url, i) =>
@@ -169,14 +149,14 @@ function PostCard({ post, detail, onDelete }) {
           aria-disabled={busy}
           onClick={toggleLike}
         >
-          {is_liked ? "Unlike" : "Like"} ({like_count})
+          {is_liked ? t("Unlike") : t("Like")} ({like_count})
         </button>
         {!detail && (
-          <button data-action="open" data-id={id} aria-label={"View post by " + authorName} onClick={open}>
-            View
+          <button data-action="open" data-id={id} aria-label={t("View post by {name}", { name: authorName })} onClick={open}>
+            {t("View")}
           </button>
         )}
-        {author.id === user.id && (
+        {mine && (
           <button
             data-action="delete"
             data-id={id}
@@ -184,12 +164,12 @@ function PostCard({ post, detail, onDelete }) {
             aria-disabled={busy}
             onClick={remove}
           >
-            Delete
+            {t("Delete")}
           </button>
         )}
       </div>
       <p className={"post-feedback" + (error ? " error-msg" : "")} role="status" data-like-feedback="">
-        {error}
+        {t(error)}
       </p>
     </article>
   );
@@ -203,29 +183,43 @@ function LoadStatus({ id, error, loading, text, retry }) {
       </p>
       {error && (
         <button id={id + "-retry"} className="view-control" disabled={loading} onClick={retry}>
-          Retry
+          {t("Retry")}
         </button>
       )}
     </div>
   );
 }
 
-export function Feed() {
-  const { data = [], error, loading, reload } = useResource(posts.feed);
+export function Feed({ username }) {
+  const { data = [], error, loading, reload } = useResource(username ? posts.byAuthor : posts.feed, username);
+  const { composer, edit } = usePostDraft();
   const list = useRef(null);
   const [deleted, setDeleted] = useState(new Set());
-  const visible = data.filter((post) => !deleted.has(post.id));
+  const [older, setOlder] = useState([]);
+  const [end, setEnd] = useState(false);
+  const more = useTask();
+  // Deleting a post can move the first item of the next page into the refreshed page.
+  const all = older.length ? [...new Map([...data, ...older].map((post) => [post.id, post])).values()] : data;
+  const visible = all.filter((post) => !deleted.has(post.id));
   const status = error
     ? visible.length
-      ? "Couldn’t refresh posts."
-      : "Couldn’t load posts."
+      ? t("Couldn’t refresh posts.")
+      : t("Couldn’t load posts.")
     : loading
       ? visible.length
-        ? "Refreshing posts…"
-        : "Loading posts…"
+        ? t("Refreshing posts…")
+        : t("Loading posts…")
       : visible.length
         ? ""
-        : "No posts yet. Write a post or follow someone to see their posts here.";
+        : username ? t("No posts yet") : t("No posts yet. Write a post or follow someone to see their posts here.");
+
+  function loadMore() {
+    more.run(async () => {
+      const page = await posts.byAuthor(username, all.at(-1).created_at);
+      setOlder((prev) => [...prev, ...page]);
+      setEnd(page.length < posts.pageSize);
+    });
+  }
 
   function refresh(id) {
     if (id) setDeleted((prev) => new Set(prev).add(id));
@@ -235,36 +229,43 @@ export function Feed() {
 
   return (
     <>
-      <PostComposer onPublish={reload} />
-      <section id="feed-list" ref={list} aria-label="Posts" tabIndex={-1}>
+      {!username && <PostComposer composer={composer} onPublish={reload} />}
+      <section id="feed-list" ref={list} aria-label={t("Posts")} tabIndex={-1}>
         <LoadStatus id="feed" error={error} loading={loading} text={status} retry={() => refresh()} />
         <div id="feed-items" aria-busy={loading}>
           {visible.map((post) => (
-            <PostCard key={post.id} post={post} onDelete={refresh} />
+            <PostCard key={post.id} post={post} onEdit={edit} onDelete={refresh} username={username} />
           ))}
         </div>
+        {username && data.length === posts.pageSize && !end && (
+          <button type="button" className="btn btn-outline" disabled={more.busy} onClick={loadMore}>
+            {t("Show more")}
+          </button>
+        )}
+        {more.error && <p role="alert" className="error-msg">{t(more.error)}</p>}
       </section>
     </>
   );
 }
 
-export function PostPage({ id }) {
+export function PostPage({ id, username }) {
   const { navigate } = useSession();
   const { data, error, loading, reload } = useResource(posts.get, id);
-  const back = () => navigate("feed");
+  const { edit } = usePostDraft();
+  const back = () => username ? navigate("profile", { username }) : navigate("feed");
   return (
     <div>
       <button className="back-link view-control" id="back-link" onClick={back}>
-        ← Back
+        ← {t("Back")}
       </button>
       <LoadStatus
         id="post-view"
         {...{ loading, error }}
         retry={reload}
-        text={error ? "Couldn’t load post." : loading ? "Loading post…" : ""}
+        text={error ? t("Couldn’t load post.") : loading ? t("Loading post…") : ""}
       />
-      <section id="post-view" aria-label="Post" tabIndex={-1}>
-        {data && <PostCard detail post={data} onDelete={back} />}
+      <section id="post-view" aria-label={t("Post details")} tabIndex={-1}>
+        {data && <PostCard detail post={data} onEdit={edit} onDelete={back} />}
       </section>
     </div>
   );

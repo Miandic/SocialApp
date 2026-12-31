@@ -1,0 +1,27 @@
+.trust-banner {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.trust-banner :disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.trust-banner .btn {
+  margin-left: auto;
+  background: var(--action-fill);
+}
+
+.trust-dismiss {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  font-size: 20px;
+}

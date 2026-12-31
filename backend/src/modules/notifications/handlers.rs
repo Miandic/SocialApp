@@ -22,21 +22,11 @@ pub async fn list(
         query.unread_only.unwrap_or(false),
         query.offset(),
         query.limit(),
+        query.device_id,
     )
     .await?;
 
-    let responses: Vec<NotificationResponse> = notifications
-        .into_iter()
-        .map(|n| NotificationResponse {
-            id: n.id,
-            notification_type: n.notification_type,
-            data: n.data,
-            is_read: n.is_read,
-            created_at: n.created_at,
-        })
-        .collect();
-
-    Ok(Json(responses))
+    Ok(Json(notifications))
 }
 
 pub async fn mark_read(

@@ -1,14 +1,31 @@
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { randomUUID } from "node:crypto";
 import {
   composer, createDirectChat, expect, message, messages, openChat,
   reloadSignedIn, showChats, test,
 } from "./fixtures.js";
 
-async function openPair(app) {
+async function openPair(app, history, viewerOptions) {
   const [alice, bob] = await Promise.all([app.createAccount("visual"), app.createAccount("viewer")]);
-  const [sender, viewer] = await Promise.all([app.newPage(alice), app.newPage(bob)]);
+  const [sender, viewer] = await Promise.all([app.newPage(alice), app.newPage(bob, viewerOptions)]);
   await createDirectChat(sender, bob);
+  if (history) {
+    // Replay messages produced by older clients.
+    const chatId = await sender.locator(".chat-item-active").getAttribute("data-chat-id");
+    const contents = await history(sender);
+    const entries = contents.map((content, index) => ({
+      id: randomUUID(),
+      chat_id: chatId,
+      sender_id: alice.id,
+      sender_username: alice.username,
+      created_at: new Date(Date.now() - contents.length + index).toISOString(),
+      message_type: Array.isArray(content) ? "text" : content._type === "file" ? "file" : "media",
+      encrypted_content: JSON.stringify(content),
+    }));
+    await viewer.route(`**/api/messenger/chats/${chatId}/messages*`, (route) =>
+      route.fulfill({ json: entries.toReversed() }),
+    );
+  }
   await showChats(viewer);
   await openChat(viewer, alice.username);
   return { alice, sender, viewer };
@@ -28,15 +45,22 @@ async function clickSend(page) {
   await page.getByRole("button", { name: "Send", exact: true }).click();
 }
 
-async function chooseAttachments(page, action, files) {
-  await page.getByTitle("Attach", { exact: true }).click();
-  await expect(page.locator("#attach-menu")).toBeVisible();
-  const [chooser] = await Promise.all([
-    page.waitForEvent("filechooser"),
-    page.locator("#attach-menu").getByRole("button", { name: action }).click(),
-  ]);
-  await chooser.setFiles(files);
-  await expect(page.locator("#attach-menu")).toBeHidden();
+async function upload(page, file, download = false) {
+  const token = await page.evaluate(() => localStorage.getItem("access_token"));
+  const response = await page.request.post("/api/media/upload", {
+    headers: { Authorization: "Bearer " + token },
+    params: { download },
+    multipart: { files: file },
+  });
+  expect(response.ok()).toBe(true);
+  const [{ url }] = await response.json();
+  return { url, name: file.name, mime: file.mimeType, size: file.buffer.length };
+}
+
+async function videoHistory(page, name, silent) {
+  const buffer = await readFile(new URL(`./media-fixtures/${name}`, import.meta.url));
+  const clip = await upload(page, { name, mimeType: "video/webm", buffer });
+  return [{ _type: "media", ...clip, gif_like: silent }];
 }
 
 async function imageAsset(page, name, color, width, height) {
@@ -49,7 +73,8 @@ async function imageAsset(page, name, color, width, height) {
     ctx.fillRect(0, 0, width, height);
     return canvas.toDataURL("image/png").split(",")[1];
   }, { color, width, height });
-  return { name, mimeType: "image/png", buffer: Buffer.from(data, "base64") };
+  const item = await upload(page, { name, mimeType: "image/png", buffer: Buffer.from(data, "base64") });
+  return { ...item, w: width, h: height };
 }
 
 async function expectLoadedImage(locator, width) {
@@ -101,14 +126,14 @@ test("the formatting toolbar can clear styles and preserves styled text after re
   await expect(styled).toHaveCSS("color", swatchColor);
 });
 
-test("wave, rainbow and typewriter animate the actual glyphs and preserve text", async ({ app }) => {
-  const { sender, viewer, alice } = await openPair(app);
+test("legacy messages keep their original animated glyphs after the effects move to plugins", async ({ app }) => {
   const text = "Animated letters";
+  const { sender, viewer, alice } = await openPair(app, async () => [
+    [{ t: text, s: ["wave", "rainbow", "type"] }],
+  ]);
   await composer(sender).fill(text);
-  await applyFormat(sender, "Wave");
-  await applyFormat(sender, "Rainbow");
-  await applyFormat(sender, "Typewriter");
-  await clickSend(sender);
+  await selectDraft(sender);
+  await expect(sender.locator('#fmt-menu [data-fmt="wave"], #fmt-menu [data-fmt="rainbow"], #fmt-menu [data-fmt="type"]')).toHaveCount(0);
 
   const span = messages(viewer).locator(".text-wave-rainbow-type");
   const characters = span.locator(":scope > span");
@@ -161,36 +186,29 @@ test("emoji picker search and shortcode produce rendered emoji on the other devi
   await expectLoadedImage(emoji.last(), 64);
 });
 
-test("attachment tray, single image, tiled gallery and lightbox work with stored media", async ({ app }) => {
-  const { sender, viewer, alice } = await openPair(app);
-  const [landscape, portrait] = await Promise.all([
-    imageAsset(sender, "landscape.png", "#a24a4a", 160, 90),
-    imageAsset(sender, "portrait.png", "#426ea8", 90, 160),
-  ]);
-
-  await chooseAttachments(sender, /Photo \/ Video/, landscape);
-  await expect(sender.locator("#pending-tray .pending-thumb-img")).toBeVisible();
-  await sender.locator("#pending-tray .pending-remove").click();
-  await expect(sender.locator("#pending-tray")).toBeHidden();
+test("single image, tiled gallery and lightbox work with stored media", async ({ app }) => {
+  const { sender, viewer, alice } = await openPair(app, async (page) => {
+    const landscape = await imageAsset(page, "landscape.png", "#a24a4a", 160, 90);
+    const portrait = await imageAsset(page, "portrait.png", "#426ea8", 90, 160);
+    return [
+      { _type: "media", ...landscape },
+      { _type: "gallery", items: [landscape, portrait], caption: "Gallery caption" },
+    ];
+  });
+  await expect(sender.getByTitle("Attach", { exact: true })).toHaveCount(0);
   await clickSend(sender);
   await expect(messages(sender)).toHaveCount(0);
 
-  await chooseAttachments(sender, /Photo \/ Video/, landscape);
-  await expect(sender.locator("#pending-tray .pending-att")).toHaveCount(1);
-  await clickSend(sender);
-  await expectLoadedImage(viewer.getByAltText("landscape.png", { exact: true }), 160);
+  const image = viewer.locator(".msg-media-wrap").getByAltText("landscape.png", { exact: true });
+  await expectLoadedImage(image, 160);
   await expect(viewer.locator(".msg-media-wrap")).toHaveClass(/media-loaded/);
-  await viewer.getByAltText("landscape.png", { exact: true }).click();
+  await image.click();
   await expect(viewer.locator("#lightbox")).toBeVisible();
   await expect(viewer.locator("#lightbox").getByTitle("Previous")).toBeHidden();
   await expectLoadedImage(viewer.locator("#lb-stage .lb-img"), 160);
   await viewer.keyboard.press("Escape");
   await expect(viewer.locator("#lightbox")).toBeHidden();
 
-  await chooseAttachments(sender, /Photo \/ Video/, [landscape, portrait]);
-  await expect(sender.locator("#pending-tray .pending-att")).toHaveCount(2);
-  await composer(sender).fill("Gallery caption");
-  await clickSend(sender);
   const gallery = viewer.locator(".msg-gallery");
   const tiles = gallery.locator(".gallery-tile");
   await expect(tiles).toHaveCount(2);
@@ -223,11 +241,7 @@ test("attachment tray, single image, tiled gallery and lightbox work with stored
 });
 
 test("a silent clip plays in the chat and opens with video controls", async ({ app }) => {
-  const { sender, viewer } = await openPair(app);
-  const clip = fileURLToPath(new URL("./media-fixtures/silent.webm", import.meta.url));
-  await chooseAttachments(sender, /Photo \/ Video/, clip);
-  await expect(sender.locator("#pending-tray .pending-att")).toHaveCount(1);
-  await clickSend(sender);
+  const { viewer } = await openPair(app, (page) => videoHistory(page, "silent.webm", true));
 
   const preview = viewer.locator(".msg-media-wrap video");
   await expect(preview).toBeVisible();
@@ -249,11 +263,7 @@ test("a silent clip plays in the chat and opens with video controls", async ({ a
 });
 
 test("video with sound stays a preview until the viewer opens the player", async ({ app }) => {
-  const { sender, viewer } = await openPair(app);
-  const clip = fileURLToPath(new URL("./media-fixtures/with-sound.webm", import.meta.url));
-  await chooseAttachments(sender, /Photo \/ Video/, clip);
-  await expect(sender.locator("#pending-tray .pending-att")).toHaveCount(1);
-  await clickSend(sender);
+  const { viewer } = await openPair(app, (page) => videoHistory(page, "with-sound.webm", false));
 
   const preview = viewer.locator(".msg-video-wrap");
   await expect(preview.locator(".msg-video-play")).toBeVisible();
@@ -266,15 +276,14 @@ test("video with sound stays a preview until the viewer opens the player", async
 });
 
 test("file card keeps the original title and downloads the original bytes", async ({ app }) => {
-  const { sender, viewer, alice } = await openPair(app);
   const file = {
     name: "заметки.txt",
     mimeType: "text/plain",
     buffer: Buffer.from("Diffract file fixture\nThree lines\nПривет!\n", "utf8"),
   };
-  await chooseAttachments(sender, /File/, file);
-  await expect(sender.locator(".pending-att-name")).toHaveText(file.name);
-  await clickSend(sender);
+  const { viewer, alice } = await openPair(app, async (page) => [
+    { _type: "file", ...(await upload(page, file, true)) },
+  ]);
 
   const card = viewer.locator(".msg-file");
   await expect(card).toBeVisible();
@@ -291,14 +300,11 @@ test("file card keeps the original title and downloads the original bytes", asyn
 });
 
 test("a narrow viewport keeps the composer, media and lightbox controls inside the viewport", async ({ app }) => {
-  const [alice, bob] = await Promise.all([app.createAccount("desktop"), app.createAccount("mobile")]);
-  const [sender, viewer] = await Promise.all([
-    app.newPage(alice),
-    app.newPage(bob, { viewport: { width: 390, height: 820 }, isMobile: true, hasTouch: true }),
-  ]);
-  await createDirectChat(sender, bob);
-  await showChats(viewer);
-  await openChat(viewer, alice.username);
+  const { sender, viewer } = await openPair(
+    app,
+    async (page) => [{ _type: "media", ...(await imageAsset(page, "mobile.png", "#a24a4a", 160, 90)) }],
+    { viewport: { width: 390, height: 820 }, isMobile: true, hasTouch: true },
+  );
 
   const withinViewport = async (control) => {
     await expect(control).toBeVisible();
@@ -308,14 +314,10 @@ test("a narrow viewport keeps the composer, media and lightbox controls inside t
     })).toBe(true);
   };
   await withinViewport(composer(viewer));
-  await withinViewport(viewer.getByTitle("Attach", { exact: true }));
+  await expect(viewer.getByTitle("Attach", { exact: true })).toHaveCount(0);
   await withinViewport(viewer.getByTitle("Emoji", { exact: true }));
   await withinViewport(viewer.getByRole("button", { name: "Send", exact: true }));
 
-  const image = await imageAsset(sender, "mobile.png", "#a24a4a", 160, 90);
-  await chooseAttachments(sender, /Photo \/ Video/, image);
-  await expect(sender.locator("#pending-tray .pending-att")).toHaveCount(1);
-  await clickSend(sender);
   const preview = viewer.getByAltText("mobile.png", { exact: true });
   await expectLoadedImage(preview, 160);
   await withinViewport(preview);

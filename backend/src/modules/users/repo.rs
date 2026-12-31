@@ -3,10 +3,40 @@ use uuid::Uuid;
 
 use crate::errors::AppResult;
 use crate::modules::auth::models::UserRow;
+use super::models::UserListItem;
 
 pub struct UsersRepo;
 
 impl UsersRepo {
+    pub async fn search(
+        pool: &PgPool,
+        term: &str,
+        handles_only: bool,
+        offset: i64,
+        limit: i64,
+    ) -> AppResult<Vec<UserListItem>> {
+        // Literal substring matching keeps underscores in usernames literal.
+        Ok(sqlx::query_as(
+            "SELECT id, username, display_name, avatar_url FROM users
+             WHERE strpos(lower(username), lower($1)) > 0
+                OR (NOT $2 AND strpos(lower(display_name), lower($1)) > 0)
+             ORDER BY CASE
+                WHEN username = $1 THEN 0
+                WHEN lower(username) = lower($1) THEN 1
+                WHEN NOT $2 AND lower(display_name) = lower($1) THEN 2
+                WHEN starts_with(lower(username), lower($1)) THEN 3
+                WHEN NOT $2 AND starts_with(lower(display_name), lower($1)) THEN 4
+                ELSE 5 END, lower(username), id
+             LIMIT $4 OFFSET $3",
+        )
+        .bind(term)
+        .bind(handles_only)
+        .bind(offset)
+        .bind(limit)
+        .fetch_all(pool)
+        .await?)
+    }
+
     pub async fn find_by_username(pool: &PgPool, username: &str) -> AppResult<Option<UserRow>> {
         let user = sqlx::query_as::<_, UserRow>(
             "SELECT * FROM users WHERE username = $1",

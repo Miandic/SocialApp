@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; connect-src ws: wss:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<script>
+  // This fixed document runs no plugin code. Only the shell supplies a port.
+  window.addEventListener("message", function initialize(event) {
+    if (event.source !== parent || !event.ports[0]) return;
+    window.removeEventListener("message", initialize);
+    const port = event.ports[0];
+    const { url, limit, isolated } = event.data;
+    let socket;
+    function fail() {
+      if (socket) socket.onmessage = null;
+      port.postMessage({ event: "error" });
+      port.close();
+      socket?.close();
+    }
+    if (isolated !== false && window.credentialless !== true) return fail();
+    try {
+      socket = new WebSocket(url);
+    } catch {
+      return fail();
+    }
+    socket.binaryType = "arraybuffer";
+    socket.onopen = () => port.postMessage({ event: "open" });
+    socket.onerror = fail;
+    socket.onclose = ({ code, reason, wasClean }) => port.postMessage({ event: "close", code, reason, wasClean });
+
+    // Limit unacknowledged traffic across the bridge, including empty messages.
+    const encoder = new TextEncoder();
+    // Measure oversized strings in bounded chunks without splitting UTF-16 pairs.
+    function byteLength(data) {
+      if (typeof data !== "string") return data.byteLength;
+      let total = 0;
+      for (let start = 0; start < data.length;) {
+        let end = Math.min(start + limit, data.length);
+        if (end < data.length && data.codePointAt(end - 1) > 0xffff) end--;
+        total += encoder.encode(data.slice(start, end)).byteLength;
+        start = end;
+      }
+      return total;
+    }
+    let messages = 0;
+    let bytes = 0;
+    socket.onmessage = ({ data }) => {
+      const size = byteLength(data);
+      bytes += size;
+      if (size > limit || ++messages > 64 || bytes > 4 * limit) {
+        socket.onmessage = null;
+        port.postMessage({ event: "message", data: null, size });
+        return;
+      }
+      port.postMessage({ event: "message", data, size }, typeof data === "string" ? [] : [data]);
+    };
+
+    let timer;
+    function report(sent = 0) {
+      const buffered = socket.bufferedAmount;
+      port.postMessage({ event: "buffer", sent, buffered });
+      clearTimeout(timer);
+      if (buffered) timer = setTimeout(report, 50);
+    }
+    port.onmessage = ({ data }) => {
+      try {
+        if (data.op === "received") {
+          messages--;
+          bytes -= data.bytes;
+        } else if (data.op === "send") {
+          socket.send(data.body);
+          report(data.bytes);
+        } else if (data.op === "close") {
+          socket.close(data.code, data.reason);
+        }
+      } catch {
+        fail();
+      }
+    };
+  });
+</script>

@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { computeGalleryLayout } from "./gallery.js";
@@ -91,15 +92,15 @@ function Lightbox({ items, selected, select }) {
   }, [items.length, select]);
 
   return createPortal(
-    <div id="lightbox" className="lightbox lb-open" role="dialog" aria-modal="true" aria-label="Media">
+    <div id="lightbox" className="lightbox lb-open" role="dialog" aria-modal="true" aria-label={t("Media")}>
       <div className="lb-backdrop" onClick={() => select(null)} />
-      <button className="lb-close" title="Close" onClick={() => select(null)}>
+      <button className="lb-close" title={t("Close")} onClick={() => select(null)}>
         ×
       </button>
       {multi && (
         <button
           className="lb-nav lb-prev"
-          title="Previous"
+          title={t("Previous")}
           onClick={() => select((selected + items.length - 1) % items.length)}
         >
           ‹
@@ -109,7 +110,7 @@ function Lightbox({ items, selected, select }) {
         <FullSize key={selected} item={items[selected]} />
       </div>
       {multi && (
-        <button className="lb-nav lb-next" title="Next" onClick={() => select((selected + 1) % items.length)}>
+        <button className="lb-nav lb-next" title={t("Next")} onClick={() => select((selected + 1) % items.length)}>
           ›
         </button>
       )}

@@ -40,7 +40,7 @@ impl AuthRepo {
 
     pub async fn find_by_login(pool: &PgPool, login: &str) -> AppResult<Option<UserRow>> {
         let user = sqlx::query_as::<_, UserRow>(
-            "SELECT * FROM users WHERE username = $1 OR email = $1",
+            "SELECT * FROM users WHERE (username = $1 OR email = $1) AND password_hash <> ''",
         )
         .bind(login)
         .fetch_optional(pool)

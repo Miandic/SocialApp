@@ -22,6 +22,9 @@ pub struct DeviceCiphertext {
 pub enum WsClientMessage {
     SendMessage {
         chat_id: Uuid,
+        request_id: Option<Uuid>,
+        #[serde(default)]
+        media_ids: Vec<Uuid>,
         #[serde(flatten)]
         payload: MessagePayload,
         message_type: Option<String>,
@@ -62,6 +65,12 @@ pub enum MessagePayload {
 #[derive(Debug, Serialize, Clone)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WsServerMessage {
+    MessageResult {
+        request_id: Uuid,
+        ok: bool,
+    },
+    PluginLibraryChanged,
+    TrustChanged,
     /// Incoming message for this specific device.
     NewMessage {
         id: Uuid,
@@ -137,6 +146,7 @@ pub struct ChatResponse {
     pub id: Uuid,
     pub name: Option<String>,
     pub is_group: bool,
+    pub is_saved: bool,
     pub members: Vec<ChatMember>,
     pub last_message: Option<MessageResponse>,
     pub created_at: DateTime<Utc>,
@@ -188,6 +198,7 @@ pub struct ChatRow {
     pub id: Uuid,
     pub name: Option<String>,
     pub is_group: bool,
+    pub saved_owner_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
 }
 

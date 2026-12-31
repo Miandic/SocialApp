@@ -14,7 +14,7 @@ function Lines({ text }) {
   ));
 }
 
-function Animated({ text, effects, styles, offset, interval }) {
+function LegacyAnimation({ text, effects, styles, offset, interval }) {
   const decoration = [
     styles.includes("underline") && "underline",
     styles.includes("strike") && "line-through",
@@ -62,7 +62,7 @@ function RichSpan({ text, styles, offset, interval }) {
 
   let result = <Lines text={text} />;
   if (effects.length) {
-    result = <Animated {...{ text, effects, styles, offset, interval }} />;
+    result = <LegacyAnimation {...{ text, effects, styles, offset, interval }} />;
   } else {
     if (styles.includes("underline")) result = <u>{result}</u>;
     if (styles.includes("strike")) result = <s>{result}</s>;

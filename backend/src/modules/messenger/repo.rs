@@ -3,6 +3,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::errors::AppResult;
+use crate::modules::media::links;
 
 use super::models::*;
 
@@ -10,6 +11,34 @@ pub struct MessengerRepo;
 
 impl MessengerRepo {
     // ─── Chats ───
+
+    pub async fn saved_chat(pool: &PgPool, owner: Uuid) -> AppResult<ChatRow> {
+        // The unique constraint serializes first use on multiple devices.
+        // Publish the chat and its only member together.
+        let mut tx = pool.begin().await?;
+        let created = sqlx::query_as::<_, ChatRow>(
+            "INSERT INTO chats (saved_owner_id) VALUES ($1) \
+             ON CONFLICT (saved_owner_id) DO NOTHING RETURNING *",
+        )
+        .bind(owner)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let chat = if let Some(chat) = created {
+            sqlx::query("INSERT INTO chat_members (chat_id, user_id, role) VALUES ($1, $2, 'admin')")
+                .bind(chat.id)
+                .bind(owner)
+                .execute(&mut *tx)
+                .await?;
+            chat
+        } else {
+            sqlx::query_as("SELECT * FROM chats WHERE saved_owner_id = $1")
+                .bind(owner)
+                .fetch_one(&mut *tx)
+                .await?
+        };
+        tx.commit().await?;
+        Ok(chat)
+    }
 
     pub async fn create_chat(
         pool: &PgPool,
@@ -50,7 +79,7 @@ impl MessengerRepo {
             SELECT c.* FROM chats c
             JOIN chat_members cm ON cm.chat_id = c.id
             WHERE cm.user_id = $1
-            ORDER BY c.created_at DESC
+            ORDER BY (c.saved_owner_id IS NOT NULL) DESC, c.created_at DESC
             "#,
         )
         .bind(user_id)
@@ -89,6 +118,7 @@ impl MessengerRepo {
             r#"
             SELECT c.* FROM chats c
             WHERE c.is_group = FALSE
+              AND c.saved_owner_id IS NULL AND $1 <> $2
               AND EXISTS (SELECT 1 FROM chat_members WHERE chat_id = c.id AND user_id = $1)
               AND EXISTS (SELECT 1 FROM chat_members WHERE chat_id = c.id AND user_id = $2)
             "#,
@@ -102,6 +132,33 @@ impl MessengerRepo {
 
     // ─── Messages ───
 
+    // Keep only a reference. Resolve the recipient's copy at notification read time.
+    async fn notify_recipient(conn: &mut sqlx::PgConnection, msg: &MessageRow) -> AppResult<()> {
+        if msg.message_type != "interactive" {
+            return Ok(());
+        }
+        sqlx::query(
+            r#"
+            INSERT INTO notifications (user_id, notification_type, data, created_at)
+            SELECT member.user_id, 'message',
+                   jsonb_build_object('username', sender.username, 'chat_id', chat.id,
+                                      'message_id', $3::uuid), $4
+            FROM chats chat
+            JOIN chat_members member ON member.chat_id = chat.id
+            JOIN users sender ON sender.id = $2
+            WHERE chat.id = $1 AND NOT chat.is_group AND chat.saved_owner_id IS NULL
+              AND member.user_id <> sender.id
+            "#,
+        )
+        .bind(msg.chat_id)
+        .bind(msg.sender_id)
+        .bind(msg.id)
+        .bind(msg.created_at)
+        .execute(conn)
+        .await?;
+        Ok(())
+    }
+
     pub async fn store_message(
         pool: &PgPool,
         chat_id: Uuid,
@@ -109,7 +166,9 @@ impl MessengerRepo {
         encrypted_content: &str,
         nonce: &str,
         message_type: &str,
+        media_ids: &[Uuid],
     ) -> AppResult<MessageRow> {
+        let mut tx = pool.begin().await?;
         let message = sqlx::query_as::<_, MessageRow>(
             r#"
             INSERT INTO messages (chat_id, sender_id, encrypted_content, nonce, message_type)
@@ -122,8 +181,11 @@ impl MessengerRepo {
         .bind(encrypted_content)
         .bind(nonce)
         .bind(message_type)
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await?;
+        links::message(&mut tx, sender_id, message.id, chat_id, media_ids).await?;
+        Self::notify_recipient(&mut tx, &message).await?;
+        tx.commit().await?;
         Ok(message)
     }
 
@@ -137,6 +199,7 @@ impl MessengerRepo {
         sender_device_id: Uuid,
         message_type: &str,
         device_ciphertexts: &[DeviceCiphertext],
+        media_ids: &[Uuid],
     ) -> AppResult<MessageRow> {
         let mut tx = pool.begin().await?;
 
@@ -170,6 +233,8 @@ impl MessengerRepo {
             .await?;
         }
 
+        links::message(&mut tx, sender_id, msg.id, chat_id, media_ids).await?;
+        Self::notify_recipient(&mut tx, &msg).await?;
         tx.commit().await?;
         Ok(msg)
     }
@@ -237,13 +302,21 @@ impl MessengerRepo {
     ) -> AppResult<Option<DateTime<Utc>>> {
         let last_read_at = sqlx::query_scalar(
             r#"
-            UPDATE chat_members AS member
-            SET last_read_message_id = message.id, last_read_at = message.created_at
-            FROM messages AS message
-            WHERE member.chat_id = $2 AND member.user_id = $3
-              AND message.id = $1 AND message.chat_id = member.chat_id
-              AND (member.last_read_at IS NULL OR member.last_read_at < message.created_at)
-            RETURNING member.last_read_at
+            WITH receipt AS (
+                UPDATE chat_members AS member
+                SET last_read_message_id = message.id, last_read_at = message.created_at
+                FROM messages AS message
+                WHERE member.chat_id = $2 AND member.user_id = $3
+                  AND message.id = $1 AND message.chat_id = member.chat_id
+                  AND (member.last_read_at IS NULL OR member.last_read_at < message.created_at)
+                RETURNING member.chat_id, member.last_read_at
+            ), seen AS (
+                UPDATE notifications n SET is_read = TRUE FROM receipt
+                WHERE n.user_id = $3 AND NOT n.is_read AND n.notification_type = 'message'
+                  AND n.data->>'chat_id' = receipt.chat_id::text
+                  AND n.created_at <= receipt.last_read_at
+            )
+            SELECT last_read_at FROM receipt
             "#,
         )
         .bind(message_id)
@@ -280,14 +353,21 @@ impl MessengerRepo {
         sender_id: Uuid,
     ) -> AppResult<bool> {
         let result = sqlx::query(
-            "DELETE FROM messages WHERE id = $1 AND chat_id = $2 AND sender_id = $3",
+            "WITH removed AS (
+                 DELETE FROM messages WHERE id = $1 AND chat_id = $2 AND sender_id = $3
+                 RETURNING id
+             ), cleanup AS (
+                 DELETE FROM notifications n USING removed
+                 WHERE n.notification_type = 'message' AND n.data->>'message_id' = removed.id::text
+             )
+             SELECT id FROM removed",
         )
         .bind(message_id)
         .bind(chat_id)
         .bind(sender_id)
-        .execute(pool)
+        .fetch_optional(pool)
         .await?;
-        Ok(result.rows_affected() > 0)
+        Ok(result.is_some())
     }
 
     pub async fn get_last_message(

@@ -23,6 +23,11 @@ test("registration, duplicate username, invalid password and sign-in by email", 
   await Promise.all([socketConnected(page), submit.click()]);
   await expect(page.locator("#logout-btn")).toBeVisible();
   await reloadSignedIn(page);
+  await expect(page.locator("#main")).toBeFocused();
+  await expect(page.locator("#main")).toHaveCSS("outline-style", "none");
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#post-content")).toBeFocused();
+  await expect(page.locator("#post-content")).toHaveCSS("outline-style", "solid");
   await logout(page);
 
   await (await register()).click();
@@ -59,7 +64,7 @@ test("switching accounts in one browser hides the previous account's chat and hi
   await expect(messages(page)).toHaveCount(0);
   await login(page, other);
   await showChats(page);
-  await expect(page.locator("#chat-list")).toContainText("No chats yet");
+  await expect(page.locator("#chat-list .chat-name")).toHaveText(["Saved Messages"]);
   await expect(chatItem(page, peer.username)).toHaveCount(0);
   await expect(page.locator("#main")).not.toContainText(text);
 
@@ -81,7 +86,7 @@ test("concurrent page requests renew an expired access token together", async ({
   await reloadSignedIn(page);
   await expect(page.locator("#feed-list")).toContainText("No posts yet");
   await showChats(page);
-  await expect(page.locator("#chat-list")).toContainText("No chats yet");
+  await expect(page.locator("#chat-list .chat-name")).toHaveText(["Saved Messages"]);
   expect(refreshRequests).toHaveLength(1);
 });
 

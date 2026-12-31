@@ -1,0 +1,43 @@
+.published-preview {
+  position: relative;
+  min-height: 46px;
+  overflow-wrap: anywhere;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.published-preview-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgb(10 10 24 / 42%);
+  border-radius: 6px;
+}
+
+.published-preview-text {
+  display: flex;
+  align-items: center;
+  min-height: 46px;
+}
+
+.published-preview-text:has(+ .published-preview-overlay) { padding-right: 56px; }
+.published-preview-text + .published-preview-overlay {
+  justify-items: end;
+  padding-right: 4px;
+  background: transparent;
+}
+
+.published-preview-overlay button {
+  width: 44px;
+  height: 44px;
+  padding: 0 0 0 3px;
+  border: 1px solid rgb(255 255 255 / 55%);
+  border-radius: 50%;
+  color: white;
+  background: #5050ad;
+  cursor: pointer;
+  font: 18px system-ui, sans-serif;
+}
+
+.published-preview-overlay button:hover { background: #6262c9; }

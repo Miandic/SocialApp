@@ -57,13 +57,20 @@ async fn main() {
         hub,
     };
 
+    modules::media::resources::start(state.clone()).await
+        .expect("Failed to initialize private media bucket");
+
     // Build router
     let app = Router::new()
         .route("/api/health", get(|| async { StatusCode::NO_CONTENT }))
+        .route("/api/search", get(modules::search::search))
         .nest("/api/auth", modules::auth::router())
         .nest("/api/devices", modules::devices::router())
         .nest("/api/users", modules::users::router())
+        .nest("/api/trust", modules::trust::router())
         .nest("/api/posts", modules::posts::router())
+        .nest("/api/plugins", modules::plugins::router())
+        .nest("/api/plugin-state", modules::plugin_state::router())
         .nest("/api/messenger", modules::messenger::router())
         .nest("/api/e2e/v1", modules::mls::router())
         .nest("/api/notifications", modules::notifications::router())

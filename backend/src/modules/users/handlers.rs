@@ -14,8 +14,10 @@ use super::repo::UsersRepo;
 pub async fn get_profile(
     State(state): State<AppState>,
     OptionalAuthUser(auth): OptionalAuthUser,
-    Path(username): Path<String>,
+    username: Option<Path<String>>,
 ) -> AppResult<Json<ProfileResponse>> {
+    // The static PATCH /profile route also takes precedence over /{username} for GET.
+    let Path(username) = username.unwrap_or_else(|| Path("profile".into()));
     let user = UsersRepo::find_by_username(&state.db, &username)
         .await?
         .ok_or_else(|| AppError::NotFound("User not found".into()))?;

@@ -16,10 +16,12 @@ test("switching accounts in one browser keeps distinct identities, registrations
     await expect(fingerprint).toHaveText(/^[\w-]{16}$/);
     const value = await fingerprint.textContent();
     await page.locator("#rk-close").click();
-    const devices = await page.evaluate(async () => {
-      const { devices } = await import("/src/api.js");
-      return devices.list();
+    const token = await page.evaluate(() => localStorage.getItem("access_token"));
+    const response = await page.request.get("/api/devices", {
+      headers: { Authorization: `Bearer ${token}` },
     });
+    await expect(response).toBeOK();
+    const devices = await response.json();
     expect(devices).toHaveLength(1);
     expect(devices[0].is_verified).toBe(true);
     return { id: devices[0].id, fingerprint: value };
